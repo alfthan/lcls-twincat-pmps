@@ -85,7 +85,7 @@ END_VAR
     <Implementation>
       <ST><![CDATA[
 // Incoming request from subsystem PLC
-RequestedBP := IO_TO_BP(i_RequestedBP);
+RequestedBP := F_IO_TO_BP(i_RequestedBP);
 
 // Update Arbiter with our request
 rtToggle(CLK:= i_RequestedBP.xValid); // If interface resumes, reset/catch up
@@ -111,7 +111,7 @@ END_IF
 
 fbToggleTimer(IN := NOT o_CurrentBP.xValidToggle, PT := tInterval);
 // Sending current beam parameter set to subsystems
-o_CurrentBP := BP_TO_IO(PMPS_GVL.stCurrentBeamParameters);
+o_CurrentBP := F_BP_TO_IO(PMPS_GVL.stCurrentBeamParameters);
 o_CurrentBP.nCohortInt := nActiveCohort;
 IF (fbToggleTimer.Q) THEN o_CurrentBP.xValidToggle := NOT o_CurrentBP.xValidToggle; END_IF
 o_CurrentBP.xValid := TRUE; // This is set and held true here every cycle to prove the PLC on this side is still running
