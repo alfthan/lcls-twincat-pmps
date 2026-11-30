@@ -7,6 +7,15 @@ Implements the procedure for safely transitioning between device states.
 NOTE:
 The BPTM will throw an error if the arbiter does not have enough space for the transition and new final assertion.
 
+Diagnostics are emitted through the shared GVL_Logger/FB_LogMessage logger (subsystem MPS),
+so BPTM events reach the same consumers as the rest of the PMPS components. A structured
+event is sent on every state transition and on each assertion/fault event - never per cycle.
+
+History:
+    2026-11-30    Replaced the local log ring buffer (LogStrBuffer/LogBuffIdx) with the shared
+                  logger and added state-transition events. Audit finding #1391:
+                  "Emit all diagnostics through the shared logger".
+
  *)
 {attribute 'no_check'}
 FUNCTION_BLOCK BeamParameterTransitionManager
@@ -64,8 +73,13 @@ VAR
     bTransAssertionFailed : BOOL;
     bFinalAssertionFailed : BOOL;
 
-    LogStrBuffer : ARRAY [0..LogBuffSize] OF STRING;
-    LogBuffIdx : FB_Index := (LowerLimit:=0, UpperLimit:=LogBuffSize);
+    // Logging: all diagnostics go through the shared logger (GVL_Logger/FB_LogMessage)
+    fbLogMsg : FB_LogMessage := (
+        eSubsystem := E_Subsystem.MPS); // Shared logger instance for this BPTM
+
+    {attribute 'instance-path'}
+    {attribute 'noinit'}
+    sPath : T_MaxString; // Instance path of this BPTM, reported as the log event source
 
     nAssrtAttempt : INT; // Number of times we have tried asserting a BP set
 
@@ -85,7 +99,6 @@ VAR
 
 END_VAR
 VAR CONSTANT
-    LogBuffSize : INT := 40;
     cMaxAttempts : INT := 3;
     (* The thought here is, a BPTM needs at most 2 arbiter slots to complete a transition.
     If we're at capacity, it means some BPTM before this one has begun a transition,
@@ -149,7 +162,10 @@ CASE eBPTMState OF
             AssertFinalBP();
             eBPTMState := E_BPTMState.WaitForBP;
         ELSE
-            LogActions('Arbiter at capacity, leaving space for other BPTM to finish.');
+            LogEvent(
+                sMsg := 'Arbiter at capacity, leaving space for other BPTM to finish.',
+                eSevr := TcEventSeverity.Warning,
+                nTypeCode := PMPS_CODES.NoRoomInArb);
             nErrId := PMPS_CODES.NoRoomInArb;
             bError := TRUE;
         END_IF
@@ -183,7 +199,7 @@ CASE eBPTMState OF
     Done:
         bDone := TRUE;
         bFirstMove := FALSE;
-        LogActions('Returning to idle');
+        LogEvent(sMsg := 'Returning to idle', eSevr := TcEventSeverity.Info);
         eBPTMState := E_BPTMState.Idle;
 
     Error:
@@ -192,6 +208,14 @@ CASE eBPTMState OF
 END_CASE
 
 xEntry := ePrevState <> eBPTMState;
+
+// Structured event on every state transition, never per cycle
+IF xEntry THEN
+    LogEvent(
+        sMsg := CONCAT('State transition: ', CONCAT(StateName(eState := ePrevState), CONCAT(' -> ', StateName(eState := eBPTMState)))),
+        eSevr := TcEventSeverity.Verbose);
+END_IF
+
 ePrevState := eBPTMState;
 
 bDone R= bError;
@@ -207,11 +231,15 @@ state beam parameters should always be safer than the
 current or target state beam parameters
 *)
 IF nCurrentAssertionID <> 0 THEN
-    LogActions(CONCAT('Removing previous request: ', DWORD_TO_HEXSTR(nCurrentAssertionID, 4, false)) );
+    LogEvent(
+        sMsg := CONCAT('Removing previous request: ', DWORD_TO_HEXSTR(nCurrentAssertionID, 4, false)),
+        eSevr := TcEventSeverity.Verbose);
     fbArbiter.RemoveRequest( nCurrentAssertionID );
 END_IF
 
-LogActions(CONCAT('Asserting target req.: ', DWORD_TO_HEXSTR(nTargetAssertionID, 4, false)) );
+LogEvent(
+    sMsg := CONCAT('Asserting target req.: ', DWORD_TO_HEXSTR(nTargetAssertionID, 4, false)),
+    eSevr := TcEventSeverity.Verbose);
 
 //Asserting target parameters
 bFinalAssertionFailed := NOT fbArbiter.AddRequest(
@@ -221,7 +249,10 @@ bFinalAssertionFailed := NOT fbArbiter.AddRequest(
 );
 
 IF bFinalAssertionFailed THEN
-    LogActions('Assert final failed. ');
+    LogEvent(
+        sMsg := 'Assert final failed.',
+        eSevr := TcEventSeverity.Warning,
+        nTypeCode := PMPS_CODES.FinalAssrtFail);
     nAssrtAttempt := nAssrtAttempt + 1;
     IF nAssrtAttempt > cMaxAttempts THEN
         bError := TRUE;
@@ -238,10 +269,14 @@ END_IF
     <Action Name="AssertTransitionBP" Id="{b83a9501-a83d-470d-a69e-33ae3b34fe7a}">
       <Implementation>
         <ST><![CDATA[
-LogActions( CONCAT('Removing transition id: ', DWORD_TO_STRING(i_TransitionAssertionID)) );
+LogEvent(
+    sMsg := CONCAT('Removing transition id: ', DWORD_TO_STRING(i_TransitionAssertionID)),
+    eSevr := TcEventSeverity.Verbose);
 fbArbiter.RemoveRequest(i_TransitionAssertionID);
 
-LogActions( CONCAT('Requesting transition id: ', DWORD_TO_STRING(i_TransitionAssertionID)) );
+LogEvent(
+    sMsg := CONCAT('Requesting transition id: ', DWORD_TO_STRING(i_TransitionAssertionID)),
+    eSevr := TcEventSeverity.Verbose);
 bTransAssertionFailed := NOT fbArbiter.AddRequest(
     i_TransitionAssertionID,
     i_stTransitionAssertion,
@@ -249,7 +284,10 @@ bTransAssertionFailed := NOT fbArbiter.AddRequest(
 );
 
 IF bTransAssertionFailed THEN
-    LogActions('Assert trans. failed. ');
+    LogEvent(
+        sMsg := 'Assert trans. failed.',
+        eSevr := TcEventSeverity.Warning,
+        nTypeCode := PMPS_CODES.TransAssrtFail);
     nAssrtAttempt := nAssrtAttempt + 1;
     IF nAssrtAttempt > cMaxAttempts THEN
         bError := TRUE;
@@ -265,24 +303,62 @@ END_IF
 
 bLatchDoneMoving R= q_xTransitionAuthorized;
 
-LogActions('Authorizing transition');]]></ST>
+LogEvent(sMsg := 'Authorizing transition', eSevr := TcEventSeverity.Info);]]></ST>
       </Implementation>
     </Action>
     <Action Name="DeauthorizeTransition" Id="{f0778326-a9fa-4efe-a8f9-c035d4f8f750}">
       <Implementation>
         <ST><![CDATA[q_xTransitionAuthorized := FALSE;
-LogActions('Deauthorizing transition');]]></ST>
+LogEvent(sMsg := 'Deauthorizing transition', eSevr := TcEventSeverity.Info);]]></ST>
       </Implementation>
     </Action>
-    <Method Name="LogActions" Id="{41e851fc-2139-47b9-addb-eed4474544fc}">
-      <Declaration><![CDATA[{attribute 'no_check'}
-METHOD LogActions : BOOL
+    <Method Name="LogEvent" Id="{41e851fc-2139-47b9-addb-eed4474544fc}">
+      <Declaration><![CDATA[// Sends one event to the shared logger (GVL_Logger/FB_LogMessage) with a structured JSON payload.
+// Call on state transitions and fault conditions only, never per cycle.
+METHOD LogEvent : BOOL
 VAR_INPUT
-    LogStr : STRING;
+    sMsg : STRING; // Event text, delivered as the log message body
+    eSevr : TcEventSeverity := TcEventSeverity.Verbose; // Severity of the event
+    nTypeCode : UINT := 0; // PMPS type code carried in the JSON payload (0 = none)
 END_VAR
 ]]></Declaration>
       <Implementation>
-        <ST><![CDATA[LogStrBuffer[LogBuffIdx.IncVal()] := LogStr;]]></ST>
+        <ST><![CDATA[fbLogMsg(
+    sMsg := sMsg,
+    eSevr := eSevr,
+    eSubsystem := E_Subsystem.MPS,
+    sJson := F_PMPS_JSON(
+        sDevName := i_sDeviceName,
+        sPath := sPath,
+        nTypeCode := nTypeCode));
+
+LogEvent := TRUE;]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="StateName" Id="{0d8f9f2e-4a55-4f3c-9a1a-6b0f1c7e2d31}">
+      <Declaration><![CDATA[// Renders a BPTM state as text for the structured state-transition log events.
+METHOD StateName : STRING
+VAR_INPUT
+    eState : E_BPTMState; // BPTM state to render
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[CASE eState OF
+    Init: StateName := 'Init';
+    NewTarget: StateName := 'NewTarget';
+    RequestBP: StateName := 'RequestBP';
+    WaitForBP: StateName := 'WaitForBP';
+    WaitingForTransitionAssertion: StateName := 'WaitingForTransitionAssertion';
+    WaitingForFinalAssertion: StateName := 'WaitingForFinalAssertion';
+    Transitioning: StateName := 'Transitioning';
+    WaitForFinalBP: StateName := 'WaitForFinalBP';
+    CleaningUp: StateName := 'CleaningUp';
+    Idle: StateName := 'Idle';
+    Done: StateName := 'Done';
+    Error: StateName := 'Error';
+    ELSE
+        StateName := 'Unknown';
+END_CASE]]></ST>
       </Implementation>
     </Method>
     <Action Name="NewTarget_ENTRY" Id="{74162cbe-7b3e-460c-acdc-81cb450d0fca}">
@@ -297,7 +373,7 @@ END_VAR
 //Removing transition assertion
 fbArbiter.RemoveRequest( i_TransitionAssertionID );
 
-LogActions('Removing transition req');
+LogEvent(sMsg := 'Removing transition req', eSevr := TcEventSeverity.Verbose);
 
 //TODO add something to verify removal]]></ST>
       </Implementation>
@@ -307,10 +383,14 @@ LogActions('Removing transition req');
         <ST><![CDATA[// Request BP atomically so we know we'll finish the BPTM cycle
 IF fbArbiter.nEntryCount < cReqArbCapacity THEN
 
-    LogActions( CONCAT('Removing transition id: ', DWORD_TO_STRING(i_TransitionAssertionID)) );
+    LogEvent(
+        sMsg := CONCAT('Removing transition id: ', DWORD_TO_STRING(i_TransitionAssertionID)),
+        eSevr := TcEventSeverity.Verbose);
     fbArbiter.RemoveRequest(i_TransitionAssertionID);
 
-    LogActions( CONCAT('Requesting transition id: ', DWORD_TO_STRING(i_TransitionAssertionID)) );
+    LogEvent(
+        sMsg := CONCAT('Requesting transition id: ', DWORD_TO_STRING(i_TransitionAssertionID)),
+        eSevr := TcEventSeverity.Verbose);
     bTransAssertionFailed := NOT fbArbiter.AddRequest(
         i_TransitionAssertionID,
         i_stTransitionAssertion,
@@ -318,7 +398,10 @@ IF fbArbiter.nEntryCount < cReqArbCapacity THEN
     );
 
     IF bTransAssertionFailed THEN
-        LogActions('Assert trans. failed. ');
+        LogEvent(
+            sMsg := 'Assert trans. failed.',
+            eSevr := TcEventSeverity.Warning,
+            nTypeCode := PMPS_CODES.TransAssrtFail);
         nAssrtAttempt := nAssrtAttempt + 1;
         IF nAssrtAttempt > cMaxAttempts THEN
             bError := TRUE;
@@ -329,8 +412,12 @@ IF fbArbiter.nEntryCount < cReqArbCapacity THEN
 
 
 ELSE
-    LogActions('Arbiter at capacity, leaving space for other BPTM to finish.');
-END_IF    ]]></ST>
+    LogEvent(
+        sMsg := 'Arbiter at capacity, leaving space for other BPTM to finish.',
+        eSevr := TcEventSeverity.Warning,
+        nTypeCode := PMPS_CODES.NoRoomInArb);
+END_IF
+    ]]></ST>
       </Implementation>
     </Action>
     <Action Name="SetNewTarget" Id="{9b0c4cad-05e5-418b-8504-1d8c52f619a4}">
@@ -342,7 +429,7 @@ IF F_ValidReqID(i_nRequestedAssertionID) AND
     stTargetAssertion := i_stRequestedAssertion;
     nTargetAssertionID := i_nRequestedAssertionID;
 
-    LogActions('New target set');
+    LogEvent(sMsg := 'New target set', eSevr := TcEventSeverity.Info);
 
     xNewBP := TRUE;
 
@@ -353,7 +440,10 @@ ELSE
     ELSIF NOT F_ValidReqID(i_TransitionAssertionID) THEN
         nErrID := PMPS_CODES.BadTransID;
     END_IF
-    LogActions('Error in set new target');
+    LogEvent(
+        sMsg := 'Error in set new target',
+        eSevr := TcEventSeverity.Error,
+        nTypeCode := nErrID);
     bError := TRUE;
 END_IF
 ]]></ST>
