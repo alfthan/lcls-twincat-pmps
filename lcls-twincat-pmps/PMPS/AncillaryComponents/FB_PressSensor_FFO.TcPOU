@@ -1,7 +1,45 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_PressSensor_FFO" Id="{09ab3883-be1e-4684-be4b-0a2f4c088ff5}" SpecialFunc="None">
-    <Declaration><![CDATA[FUNCTION_BLOCK FB_PressSensor_FFO
+    <Declaration><![CDATA[(* Pressure fast-fault block: trips the beam when a pressure sensor's reading reaches a threshold.
+   2026-11-30 / Scirix Agent
+
+   PURPOSE
+       Contributes one pressure fast fault to the FFO handed in through io_fbFFHWO.
+       The EPICS 'Press' reading is sanitized by FB_SanitizedAnalogInput before any
+       trip logic sees it: NaN/Inf readings and readings outside the sensor's
+       physical span are rejected, the last trusted reading is held, and an invalid
+       reading faults the beam. The 'FAULT_SP' threshold and the 'FAULT_SP_HYS'
+       hysteresis are sanitized the same way, so a corrupt setpoint cannot silently
+       disable the trip either.
+
+   USAGE
+       Call once per cycle. Wire io_fbFFHWO to the machine's FB_HardwareFFOutput and
+       set sDevName to the device name that should appear in the log. Leave
+       rRangeMin/rRangeMax at their defaults unless the sensor's physical span
+       differs from PMPS_PARAM.PRESS_SENSOR_RANGE_MIN/MAX. bVeto lets the veto
+       device mask this fault; bAutoReset makes the fault clear once the reading is
+       trustworthy and below the release point again.
+
+   OBJECTIVES
+       - Fail safe: an unreadable (NaN/Inf) or implausible pressure, and an
+         implausible trip point, fault the beam instead of being read as healthy.
+         Both comparisons of the trip logic evaluate FALSE on such a value, which
+         would otherwise leave bFAULT_OK in its previous - possibly TRUE - state.
+       - Trip with hysteresis on the last trusted reading.
+       - Report fault and clear transitions through the shared logger.
+
+   HISTORY
+       2026-11-30 / Scirix Agent
+           rPress routed through FB_SanitizedAnalogInput and its xValid folded into
+           the fault condition; fFaultThreshold sanitized the same way and
+           fHysteresis made finite before clamping, because each of them could
+           otherwise disable the trip silently (audit finding #1351, convention
+           conv_4530b54b6234). Added this header and a comment per declaration; the
+           logger messages no longer say 'Temp' in a pressure block.
+       Earlier entries unknown: the file predates its header comment.
+*)
+FUNCTION_BLOCK FB_PressSensor_FFO
 VAR_INPUT
     {attribute 'pytmc' := '
         pv: Press
@@ -9,27 +47,29 @@ VAR_INPUT
         field: EGU Torr
         field: PREC 2
     '}
-    rPress : REAL;
+    rPress : REAL; // Raw EPICS pressure reading in Torr; sanitized by fbPress before use
     {attribute 'pytmc' := '
         pv: FAULT_SP
         io: input
         field: EGU Torr
         field: PREC 2
     '}
-    fFaultThreshold : LREAL; //Faults when the threshold is reached. Trigger value.
+    fFaultThreshold : LREAL; // Trip point in Torr; the fault trips when the trusted reading reaches it
     {attribute 'pytmc' := '
         pv: FAULT_SP_HYS
         io: input
         field: EGU %
         field: PREC 2
     '}
-    fHysteresis : LREAL :=1; // percentage determining how far below the trigger value the fault should be released
-    sDevName: STRING;
-    bVeto : BOOL:=FALSE; // This Fault will be will not trip the beam if the bVeto is TRUE
-    bAutoReset : BOOL:=TRUE;
+    fHysteresis : LREAL :=1; // Percentage below the trip point at which the fault releases
+    sDevName: STRING; // Device name used by the fast-fault report and by the sanitizer log messages
+    bVeto : BOOL:=FALSE; // TRUE lets the veto device mask this fault; defaults FALSE, i.e. not vetoed
+    bAutoReset : BOOL:=TRUE; // TRUE clears the fault automatically once the release point is reached
+    rRangeMin : REAL := PMPS_PARAM.PRESS_SENSOR_RANGE_MIN; // Lowest pressure the sensor can report, Torr; readings below it are rejected as invalid
+    rRangeMax : REAL := PMPS_PARAM.PRESS_SENSOR_RANGE_MAX; // Highest pressure the sensor can report, Torr; readings above it are rejected as invalid
 END_VAR
 VAR_IN_OUT
-    io_fbFFHWO    :    FB_HardwareFFOutput;
+    io_fbFFHWO    :    FB_HardwareFFOutput; // Fast-fault output this block contributes to
 END_VAR
 VAR_OUTPUT
 END_VAR
@@ -37,25 +77,51 @@ VAR
     {attribute 'instance-path'}
     {attribute 'noinit'}
     sPath: STRING;
-    bFAULT_OK:BOOL :=FALSE;
+    bFAULT_OK:BOOL :=FALSE; // TRUE while the pressure is not faulted; feeds FFO.i_xOK
     FFO    :    FB_FastFault :=(
-        i_Desc := 'Fault occurs when the temprature trip point is reached',
+        i_Desc := 'Fault occurs when the pressure trip point is reached or the pressure reading is invalid',
         i_TypeCode := 16#f700);
-    rtRESET	:	R_TRIG;
-    ftFAULT	:	F_TRIG;
-    fbLogger : FB_LogMessage := (eSubsystem:=E_SubSystem.MPS, nMinTimeViolationAcceptable:=10);
+    fbPress : FB_SanitizedAnalogInput; // Sanitizes the EPICS 'Press' reading
+    fbPressThreshold : FB_SanitizedAnalogInput; // Sanitizes the EPICS 'FAULT_SP' trip point against the same span
+    rtRESET	:	R_TRIG;	// Rising edge of FFO.i_xOK: the fault cleared
+    ftFAULT	:	F_TRIG;	// Falling edge of FFO.i_xOK: the fault tripped
+    fbLogger : FB_LogMessage := (eSubsystem:=E_SubSystem.MPS, nMinTimeViolationAcceptable:=10); // Shared diagnostics logger
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[
-//Verify Hysteresis is between 1-100, Shouldn't be 0. shouldn't be a 100 either.
-fHysteresis:=  LIMIT(1, fHysteresis, 100);
+      <ST><![CDATA[(* Sanitize the external inputs before the trip logic runs. A raw EPICS value may
+   be NaN/Inf or outside the sensor span; on such a value both comparisons below
+   evaluate FALSE, which would leave bFAULT_OK in its previous - possibly healthy -
+   state and never trip the fault. *)
+fbPress(i_rValue := rPress,
+    i_rRangeMin := rRangeMin,
+    i_rRangeMax := rRangeMax,
+    sName := sDevName);
 
-// Evaluate the threshold trip point
-IF (rPress >= fFaultThreshold) THEN
+fbPressThreshold(i_rValue := fFaultThreshold,
+    i_rRangeMin := rRangeMin,
+    i_rRangeMax := rRangeMax,
+    sName := CONCAT(sDevName, ' FAULT_SP'));
+
+(* A non-finite hysteresis would poison the release point, so fall back to the 1 %
+   default before clamping it into the usable band (never 0 %, never 100 %). *)
+IF NOT IsFinite(x := fHysteresis) THEN
+    fHysteresis := 1;
+END_IF
+fHysteresis := LIMIT(1, fHysteresis, 100);
+
+// Evaluate the threshold trip point on the last trusted reading and trip point.
+IF (fbPress.fValue >= fbPressThreshold.fValue) THEN
     bFAULT_OK := FALSE;
-ELSIF (rPress < (fFaultThreshold - fFaultThreshold*fHysteresis/100)) THEN
+ELSIF (fbPress.fValue < (fbPressThreshold.fValue - fbPressThreshold.fValue*fHysteresis/100)) THEN
     bFAULT_OK := TRUE;
+END_IF
+
+(* An invalid reading or trip point is not evidence of a safe pressure: fault until
+   both are trustworthy again. This is the fail-safe direction and the reason the
+   sanitizer's xValid is folded into the fault condition. *)
+IF (NOT fbPress.xValid) OR (NOT fbPressThreshold.xValid) THEN
+    bFAULT_OK := FALSE;
 END_IF
 
 
@@ -75,11 +141,11 @@ FFO(i_xOK := bFAULT_OK OR bVeto,
 rtRESET(CLK:=FFO.i_xOK);
 
 IF(ftFAULT.Q) THEN
-    fbLogger(sMsg := 'Temp Threshold Fault, beam off', eSevr:=TcEventSeverity.Critical);
+    fbLogger(sMsg := 'Pressure Threshold Fault or invalid pressure reading, beam off', eSevr:=TcEventSeverity.Critical);
 END_IF
 
 IF(rtRESET.Q) THEN
-    fbLogger(sMsg := 'Temp Threshold Fault condition clear', eSevr:=TcEventSeverity.Info);
+    fbLogger(sMsg := 'Pressure Threshold Fault condition clear', eSevr:=TcEventSeverity.Info);
 END_IF
 
 ]]></ST>

@@ -48,6 +48,9 @@
     <Compile Include="AncillaryComponents\FB_PressSensor_FFO.TcPOU">
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="AncillaryComponents\FB_SanitizedAnalogInput.TcPOU">
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="DUTs\InternalDUT\E_MPSBeamRates.TcDUT">
       <SubType>Code</SubType>
     </Compile>
@@ -448,6 +451,9 @@
     <Compile Include="TestComponents\FB_SafeBPCompare_Test.TcPOU">
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="TestComponents\FB_SanitizedAnalogInput_Test.TcPOU">
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="TestComponents\FB_SolidAttenuator.TcPOU">
       <SubType>Code</SubType>
       <ExcludeFromBuild>true</ExcludeFromBuild>
@@ -525,6 +531,9 @@
     <SubObject Include="FB_LinearDeviceStateTable.A_Reset" />
     <SubObject Include="FB_LStopper.FB_init" />
     <SubObject Include="FB_PhotonEnergyWatcher_Test.PEWatcherBasicFunction" />
+    <SubObject Include="FB_SanitizedAnalogInput_Test.NotFiniteReadingIsRejected" />
+    <SubObject Include="FB_SanitizedAnalogInput_Test.OutOfRangeReadingIsRejected" />
+    <SubObject Include="FB_SanitizedAnalogInput_Test.ValidReadingIsPassedThrough" />
     <SubObject Include="FB_SafeBPCompare_Test.BeamOffIsSafe" />
     <SubObject Include="FB_SafeBPCompare_Test.BPComparisonCheck" />
   </ItemGroup>

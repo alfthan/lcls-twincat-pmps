@@ -16,6 +16,7 @@ VAR
     fbevRangeCalcTest : FB_evRangeCalculator_Test;
     fbSubSysToArbTest : FB_SubsysToArb_Test;
     fbArbToSubSysTest : FB_ArbToSubsys_Test;
+    fbSanitizedAnalogInputTest : FB_SanitizedAnalogInput_Test;
 END_VAR
 ]]></Declaration>
     <Implementation>

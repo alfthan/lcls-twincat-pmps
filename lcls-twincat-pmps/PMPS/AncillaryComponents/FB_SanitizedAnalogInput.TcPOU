@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_SanitizedAnalogInput" Id="{3f5d9c21-6a47-4b8e-9c1d-5e0a7b2d41f8}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Sanitizes one externally supplied analog process value before logic consumes it.
+   2026-11-30 / Scirix Agent
+
+   PURPOSE
+       Raw external values - EPICS links and EtherCAT/fieldbus PDOs - are never
+       consumed directly. This block takes one such value, rejects NaN/Inf and
+       readings outside the declared physical span, holds the last trusted reading
+       while the input is invalid, and exposes xValid so the caller can treat an
+       invalid reading as a fault instead of as a healthy value.
+
+   USAGE
+       Call once per cycle with the raw value and the sensor's physical span;
+       FB_PressSensor_FFO shows a typical caller:
+           fbPress(i_rValue := rPress,
+               i_rRangeMin := PMPS_PARAM.PRESS_SENSOR_RANGE_MIN,
+               i_rRangeMax := PMPS_PARAM.PRESS_SENSOR_RANGE_MAX,
+               sName := sDevName);
+       The caller MUST fold xValid into its fault condition (e.g.
+       i_xOK := xValid AND < threshold logic >). An invalid reading is not
+       evidence of a safe process value: the comparisons the caller would run on
+       fValue can both evaluate FALSE, which silently keeps the previous state.
+       The caller decides whether the instance's outputs reach EPICS; this block
+       carries output pragmas only, no link pragmas.
+
+   OBJECTIVES
+       - Fail safe: xValid defaults FALSE, so a sensor that has never delivered a
+         trustworthy reading cannot be read as healthy, and fValue stays at 0.0
+         until the first valid reading arrives.
+       - Observable: xValid, xNotFinite and xOutOfRange are separate, so a
+         consumer or an EPICS record can tell a dead reading from a live one.
+       - One place for the rule: out-of-span limits are inputs, not literals, and
+         the finiteness test is the shared IsFinite helper.
+
+   LIMITATIONS
+       - A link that stops updating cannot be detected here: the PV keeps the last
+         written value, which remains finite and in range. Detect a stale link in
+         the IOC (record age) or with a heartbeat, not in this block.
+       - A span declared with i_rRangeMin > i_rRangeMax makes every reading
+         invalid, which is the fail-safe outcome.
+
+   HISTORY
+       2026-11-30 / Scirix Agent
+           Block created to route the EPICS 'Press' input of FB_PressSensor_FFO
+           through a sanitizing block (audit finding #1351, convention
+           conv_4530b54b6234). Complements the bridge sanitizer
+           FB_FallibleRealFromEtherCAT, which is bound to an arbiter bridge and its
+           heartbeat rather than to one EPICS link with a known physical span.
+*)
+FUNCTION_BLOCK FB_SanitizedAnalogInput
+VAR_INPUT
+    i_rValue : LREAL; // Raw externally supplied value, e.g. an EPICS PV link or a fieldbus PDO; rejected while not finite or outside the span
+    i_rRangeMin : LREAL := 0.0; // Lowest physically possible reading (EGU); readings below this are rejected
+    i_rRangeMax : LREAL := 1000.0; // Highest physically possible reading (EGU); readings above this are rejected
+    sName : STRING := 'AnalogInput'; // Sensor name prefixed to this block's diagnostic log messages
+END_VAR
+VAR_OUTPUT
+    {attribute 'pytmc' := '
+        pv: Value
+        io: i
+    '}
+    fValue : LREAL; // Last trusted reading (EGU); held while the input is invalid, 0.0 until the first valid reading
+    {attribute 'pytmc' := '
+        pv: Valid
+        io: i
+    '}
+    xValid : BOOL; // TRUE only while the raw input is finite and inside i_rRangeMin..i_rRangeMax
+    {attribute 'pytmc' := '
+        pv: NotFinite
+        io: i
+    '}
+    xNotFinite : BOOL; // TRUE while the raw input reads NaN or +/-Inf
+    {attribute 'pytmc' := '
+        pv: OutOfRange
+        io: i
+    '}
+    xOutOfRange : BOOL; // TRUE while the raw input is finite but outside the declared span
+END_VAR
+VAR
+    fLastTrusted : LREAL; // Most recent accepted reading; reported through fValue while the input is invalid
+    bInvalidReported : BOOL; // TRUE between the logged loss and the logged recovery of the reading, so each transition logs once
+    rtInvalid : R_TRIG; // Rising edge of the invalid condition, used to log the loss once
+    rtValid : R_TRIG; // Rising edge of the valid condition, used to log the recovery once
+    fbLog : FB_LogMessage := (eSevr := TcEventSeverity.Warning, eSubsystem := E_SubSystem.MPS); // Shared diagnostics logger
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[// Classify the raw reading. NaN/Inf is tested first so an infinite value is
+// reported as not finite rather than as an out-of-span number.
+xNotFinite := NOT IsFinite(x := i_rValue);
+xOutOfRange := (NOT xNotFinite) AND ((i_rValue < i_rRangeMin) OR (i_rValue > i_rRangeMax));
+xValid := (NOT xNotFinite) AND (NOT xOutOfRange);
+
+// Hold the last trusted reading while the input is invalid. fValue is only ever a
+// value this block accepted, so hysteresis and trip comparisons never see garbage.
+IF xValid THEN
+    fLastTrusted := i_rValue;
+END_IF
+fValue := fLastTrusted;
+
+// Report the loss and the recovery of the reading once per transition.
+rtInvalid(CLK := NOT xValid);
+rtValid(CLK := xValid);
+
+IF rtInvalid.Q THEN
+    bInvalidReported := TRUE;
+    fbLog(sMsg := CONCAT(sName, ': reading invalid (NaN/Inf or outside range), holding last trusted value'));
+END_IF
+
+IF bInvalidReported AND rtValid.Q THEN
+    bInvalidReported := FALSE;
+    fbLog(sMsg := CONCAT(sName, ': reading valid again'), eSevr := TcEventSeverity.Info);
+END_IF]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>

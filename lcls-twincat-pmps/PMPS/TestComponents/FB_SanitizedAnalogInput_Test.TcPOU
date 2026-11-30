@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_SanitizedAnalogInput_Test" Id="{7c2e1b64-9d35-4a0f-8b27-1c6e5d3f90ab}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Unit tests for FB_SanitizedAnalogInput.
+   2026-11-30 / Scirix Agent
+
+   PURPOSE
+       Exercises the sanitizing block that FB_PressSensor_FFO routes its EPICS
+       'Press' and 'FAULT_SP' inputs through (audit finding #1351): pass through of
+       valid readings, rejection of out-of-span readings, rejection of NaN and +Inf
+       with the last trusted value held, and the recovery path back to valid.
+
+   USAGE
+       Instantiated in MAIN (fbSanitizedAnalogInputTest) so TcUnit.RUN() discovers
+       it. The body calls every test method; each method builds its state from
+       method-local (non-retained) instances, so a repeated call - TcUnit runs the
+       suite body every cycle - produces the same sequence and the same result.
+
+   OBJECTIVES
+       - Prove that a failed measurement cannot be read as a healthy pressure.
+       - Prove that a rejected reading never reaches the consumer's comparison.
+
+   HISTORY
+       2026-11-30 / Scirix Agent
+           Created together with the sanitizing block.
+*)
+{attribute 'call_after_init'}
+FUNCTION_BLOCK FB_SanitizedAnalogInput_Test EXTENDS TcUnit.FB_TestSuite
+VAR_INPUT
+END_VAR
+VAR_OUTPUT
+END_VAR
+VAR
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[ValidReadingIsPassedThrough();
+OutOfRangeReadingIsRejected();
+NotFiniteReadingIsRejected();]]></ST>
+    </Implementation>
+    <Method Name="ValidReadingIsPassedThrough" Id="{1a4c6d02-58be-4f19-9d73-2c8f0b57e614}">
+      <Declaration><![CDATA[METHOD ValidReadingIsPassedThrough
+VAR_INPUT
+END_VAR
+VAR
+    // Local, not retained: every call of this method starts from a fresh block.
+    fbSanitizer : FB_SanitizedAnalogInput;
+END_VAR]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('ValidReadingIsPassedThrough');
+
+// An in-span reading is passed through unchanged and reported valid.
+fbSanitizer(i_rValue := 250.0, i_rRangeMin := 0.0, i_rRangeMax := 1000.0, sName := 'TestPress');
+AssertTrue(fbSanitizer.xValid, 'In-span reading must be reported valid.');
+AssertTrue(fbSanitizer.fValue = 250.0, 'In-span reading must be passed through unchanged.');
+AssertFalse(fbSanitizer.xNotFinite, 'A finite reading must not be reported as not finite.');
+AssertFalse(fbSanitizer.xOutOfRange, 'An in-span reading must not be reported as out of range.');
+
+// A later reading replaces the trusted value.
+fbSanitizer(i_rValue := 500.0, i_rRangeMin := 0.0, i_rRangeMax := 1000.0, sName := 'TestPress');
+AssertTrue(fbSanitizer.xValid, 'Second in-span reading must be reported valid.');
+AssertTrue(fbSanitizer.fValue = 500.0, 'Second in-span reading must replace the trusted value.');
+
+// Both ends of the span are valid readings, not out-of-range ones.
+fbSanitizer(i_rValue := 1000.0, i_rRangeMin := 0.0, i_rRangeMax := 1000.0, sName := 'TestPress');
+AssertTrue(fbSanitizer.xValid, 'Reading exactly at the upper span limit must be valid.');
+AssertFalse(fbSanitizer.xOutOfRange, 'Reading exactly at the upper span limit must not be out of range.');
+
+fbSanitizer(i_rValue := 0.0, i_rRangeMin := 0.0, i_rRangeMax := 1000.0, sName := 'TestPress');
+AssertTrue(fbSanitizer.xValid, 'Reading exactly at the lower span limit must be valid.');
+AssertFalse(fbSanitizer.xOutOfRange, 'Reading exactly at the lower span limit must not be out of range.');
+
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="OutOfRangeReadingIsRejected" Id="{9b05f7d3-6c21-4ab8-a4e7-3d9184f2c065}">
+      <Declaration><![CDATA[METHOD OutOfRangeReadingIsRejected
+VAR_INPUT
+END_VAR
+VAR
+    // Local, not retained: every call of this method starts from a fresh block.
+    fbSanitizer : FB_SanitizedAnalogInput;
+END_VAR]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('OutOfRangeReadingIsRejected');
+
+// Establish a trusted reading.
+fbSanitizer(i_rValue := 100.0, i_rRangeMin := 0.0, i_rRangeMax := 1000.0, sName := 'TestPress');
+AssertTrue(fbSanitizer.xValid, 'In-span reading must be reported valid.');
+
+// Above the physical span: rejected, the last trusted reading is held.
+fbSanitizer(i_rValue := 1500.0, i_rRangeMin := 0.0, i_rRangeMax := 1000.0, sName := 'TestPress');
+AssertFalse(fbSanitizer.xValid, 'Reading above the span must be rejected.');
+AssertTrue(fbSanitizer.xOutOfRange, 'Reading above the span must be reported as out of range.');
+AssertFalse(fbSanitizer.xNotFinite, 'A finite out-of-span reading must not be reported as not finite.');
+AssertTrue(fbSanitizer.fValue = 100.0, 'Reading above the span must not reach the consumer; the last trusted value is held.');
+
+// Below the physical span: rejected the same way.
+fbSanitizer(i_rValue := -1.0, i_rRangeMin := 0.0, i_rRangeMax := 1000.0, sName := 'TestPress');
+AssertFalse(fbSanitizer.xValid, 'Reading below the span must be rejected.');
+AssertTrue(fbSanitizer.xOutOfRange, 'Reading below the span must be reported as out of range.');
+AssertTrue(fbSanitizer.fValue = 100.0, 'Reading below the span must not reach the consumer; the last trusted value is held.');
+
+// Recovery: a trustworthy reading is accepted again and clears the flags.
+fbSanitizer(i_rValue := 200.0, i_rRangeMin := 0.0, i_rRangeMax := 1000.0, sName := 'TestPress');
+AssertTrue(fbSanitizer.xValid, 'Reading must become valid again once it is back inside the span.');
+AssertFalse(fbSanitizer.xOutOfRange, 'The out-of-range flag must clear with the next valid reading.');
+AssertTrue(fbSanitizer.fValue = 200.0, 'The recovered reading must replace the held value.');
+
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="NotFiniteReadingIsRejected" Id="{c3d8a1f6-40b7-4e2d-bf8c-6a5e1297d43b}">
+      <Declaration><![CDATA[{attribute 'no_check'}
+METHOD NotFiniteReadingIsRejected
+VAR_INPUT
+END_VAR
+VAR
+    // Local, not retained: every call of this method starts from a fresh block.
+    fbSanitizer : FB_SanitizedAnalogInput;
+    // IEEE-754 double bit patterns placed into fNotFinite by MEMCPY; a NaN/Inf
+    // cannot be written as a literal in ST. Little-endian: element 0 is the low
+    // half of the 64-bit value.
+    aNaN : ARRAY[0..1] OF DWORD := [16#00000000, 16#7FF80000]; // quiet NaN, 0x7FF8000000000000
+    aPosInf : ARRAY[0..1] OF DWORD := [16#00000000, 16#7FF00000]; // +Inf, 0x7FF0000000000000
+    fNotFinite : LREAL; // the NaN/+Inf value under test
+END_VAR]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('NotFiniteReadingIsRejected');
+
+// Establish a trusted reading.
+fbSanitizer(i_rValue := 100.0, i_rRangeMin := 0.0, i_rRangeMax := 1000.0, sName := 'TestPress');
+AssertTrue(fbSanitizer.xValid, 'In-span reading must be reported valid.');
+
+// NaN: rejected as not finite, last trusted value held.
+MEMCPY(ADR(fNotFinite), ADR(aNaN), SIZEOF(fNotFinite));
+fbSanitizer(i_rValue := fNotFinite, i_rRangeMin := 0.0, i_rRangeMax := 1000.0, sName := 'TestPress');
+AssertFalse(fbSanitizer.xValid, 'A NaN reading must be rejected.');
+AssertTrue(fbSanitizer.xNotFinite, 'A NaN reading must be reported as not finite.');
+AssertFalse(fbSanitizer.xOutOfRange, 'A NaN reading is not a finite out-of-span number.');
+AssertTrue(fbSanitizer.fValue = 100.0, 'A NaN reading must not reach the consumer; the last trusted value is held.');
+
+// +Inf: rejected as not finite, last trusted value held.
+MEMCPY(ADR(fNotFinite), ADR(aPosInf), SIZEOF(fNotFinite));
+fbSanitizer(i_rValue := fNotFinite, i_rRangeMin := 0.0, i_rRangeMax := 1000.0, sName := 'TestPress');
+AssertFalse(fbSanitizer.xValid, 'An infinite reading must be rejected.');
+AssertTrue(fbSanitizer.xNotFinite, 'An infinite reading must be reported as not finite.');
+AssertTrue(fbSanitizer.fValue = 100.0, 'An infinite reading must not reach the consumer; the last trusted value is held.');
+
+// Recovery: a finite in-span reading is accepted again.
+fbSanitizer(i_rValue := 50.0, i_rRangeMin := 0.0, i_rRangeMax := 1000.0, sName := 'TestPress');
+AssertTrue(fbSanitizer.xValid, 'Reading must become valid again once it is finite and in span.');
+AssertFalse(fbSanitizer.xNotFinite, 'The not-finite flag must clear with the next valid reading.');
+AssertTrue(fbSanitizer.fValue = 50.0, 'The recovered reading must replace the held value.');
+
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>
