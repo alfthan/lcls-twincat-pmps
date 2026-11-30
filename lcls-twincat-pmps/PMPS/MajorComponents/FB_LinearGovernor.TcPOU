@@ -90,9 +90,9 @@ no PMPS faults. *)
     IF xInit THEN
         xInit := FALSE;
         //Use nSafeSate for initialization.
-        stDevice.StateTable.A_Lookup(key := stDevice.nSafeState);
-        IF stDevice.StateTable.bOk THEN
-            stInitDeviceState := F_DeviceState_To_DeviceStateExt(stDevice.StateTable.getValue, TRUE);
+        stDevice.fbStateTable.A_Lookup(key := stDevice.nSafeState);
+        IF stDevice.fbStateTable.bOk THEN
+            stInitDeviceState := F_DeviceState_To_DeviceStateExt(stDevice.fbStateTable.getValue, TRUE);
             xInitFault := FALSE;
         ELSE
             xInitFault := TRUE;
@@ -112,9 +112,9 @@ no PMPS faults. *)
         xTransitionOK := Arbiter.CheckRequest( stDevice.stTransitionState.nStateRef) AND F_SafeBPCompare(i_stCurrentBeamParams, stDevice.stTransitionState.stReqBeamParam);
 
         //Set the target state for evaluation in further logic
-        stdevice.StateTable.A_Lookup(key := stDevice.nTargetState);
-        IF stDevice.StateTable.bOk THEN
-            stTargetState := F_DeviceState_To_DeviceStateExt(stDevice.StateTable.getValue, TRUE);
+        stdevice.fbStateTable.A_Lookup(key := stDevice.nTargetState);
+        IF stDevice.fbStateTable.bOk THEN
+            stTargetState := F_DeviceState_To_DeviceStateExt(stDevice.fbStateTable.getValue, TRUE);
             xStateLookupError := FALSE;
         ELSE
             xStateLookupError := TRUE;

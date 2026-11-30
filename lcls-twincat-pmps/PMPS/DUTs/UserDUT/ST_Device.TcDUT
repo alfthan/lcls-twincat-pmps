@@ -29,7 +29,7 @@ STRUCT
     xSMFault		:	BOOL;	//Indicates component state machine is faulted
 
     //Device States
-    StateTable		:	FB_LinearDeviceStateTable;
+    fbStateTable	:	FB_LinearDeviceStateTable; //Lookup table of device states
 
     stTransitionState	:	ST_DeviceState; //The transition state might have non-zero beam parameters
     nSafeState			:	UDINT; //State where the device is considered safe
