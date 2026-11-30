@@ -87,13 +87,13 @@
     <Compile Include="DUTs\InternalDUT\ST_FFOverride.TcDUT">
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="DUTs\InternalDUT\ST_HashTableEntry.TcDUT">
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="DUTs\InternalDUT\ST_PMPS_Aperture.TcDUT">
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="DUTs\InternalDUT\ST_PMPS_Attenuator.TcDUT">
-      <SubType>Code</SubType>
-    </Compile>
-    <Compile Include="DUTs\InternalDUT\T_HashTableEntry.TcDUT">
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="DUTs\PMPS_CODES.TcDUT">

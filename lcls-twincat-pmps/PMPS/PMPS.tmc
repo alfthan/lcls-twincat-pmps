@@ -14016,7 +14016,7 @@
       </Method>
     </DataType>
     <DataType>
-      <Name>T_HashTableEntry</Name>
+      <Name>ST_HashTableEntry</Name>
       <BitSize>64</BitSize>
       <SubItem>
         <Name>key</Name>
@@ -14520,7 +14520,7 @@
       </SubItem>
       <SubItem>
         <Name>putPosPtr</Name>
-        <Type PointerTo="1">T_HashTableEntry</Type>
+        <Type PointerTo="1">ST_HashTableEntry</Type>
         <Comment> Hash table entry position pointer (used by A_Find, A_GetNext, A_GetPrev) </Comment>
         <BitSize>32</BitSize>
         <BitOffs>64</BitOffs>
@@ -14565,7 +14565,7 @@
       </SubItem>
       <SubItem>
         <Name>getPosPtr</Name>
-        <Type PointerTo="1">T_HashTableEntry</Type>
+        <Type PointerTo="1">ST_HashTableEntry</Type>
         <Comment> Returned hash table entry position pointer </Comment>
         <BitSize>32</BitSize>
         <BitOffs>2592</BitOffs>
@@ -14641,7 +14641,7 @@
       </SubItem>
       <SubItem>
         <Name>entries</Name>
-        <Type>T_HashTableEntry</Type>
+        <Type>ST_HashTableEntry</Type>
         <ArrayInfo>
           <LBound>0</LBound>
           <Elements>61</Elements>
@@ -15059,7 +15059,7 @@ These features efficiently address the addition, removal, and verification of be
         <ReturnBitSize>1760</ReturnBitSize>
         <Local>
           <Name>getPosPtr</Name>
-          <Type PointerTo="1">T_HashTableEntry</Type>
+          <Type PointerTo="1">ST_HashTableEntry</Type>
           <BitSize>32</BitSize>
         </Local>
         <Local>

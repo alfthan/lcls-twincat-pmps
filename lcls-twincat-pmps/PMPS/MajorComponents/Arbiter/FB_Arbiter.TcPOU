@@ -337,7 +337,7 @@ METHOD INTERNAL GetArbitratedBP : ST_BeamParams
 VAR_INPUT
 END_VAR
 VAR
-    getPosPtr    : POINTER TO T_HashTableEntry := 0;
+    getPosPtr    : POINTER TO ST_HashTableEntry := 0;
     getBPStructInt    :    ST_BP_ArbInternal;
     stOutputBP    :    ST_BP_ArbInternal; //Holding struct for arbitration process
 END_VAR
