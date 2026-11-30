@@ -149,12 +149,37 @@ E_BPTMTestStates.CleaningUp:
 
 E_BPTMTestStates.Done:
 
-
     AssertTrue(fbBPTM_TestBasicFunction.bDone, 'Done should be set');
     AssertFalse(fbBPTM_TestBasicFunction.bError, 'Error should be cleared');
     AssertFalse(fbBPTM_TestBasicFunction.bBusy, 'Busy should be false');
+    AssertTrue(fbBPTM_TestBasicFunction.eBPTMState = E_BPTMState.Done,
+        'BPTM should hold the Done state until it is acknowledged');
 
-    TEST_FINISHED_NAMED('BPTMTest');
+    eTestStep := E_BPTMTestStates.AcknowledgeDone;
+
+E_BPTMTestStates.AcknowledgeDone:
+
+    TEST('BPTM Holds Done Until Acknowledged');
+
+    // The result must stay latched as long as the caller has not acknowledged it
+    AssertTrue(fbBPTM_TestBasicFunction.bDone, 'Done should still be latched without an acknowledgement');
+    AssertTrue(fbBPTM_TestBasicFunction.eBPTMState = E_BPTMState.Done,
+        'BPTM left the Done state without an acknowledgement');
+
+    fbBPTM_TestBasicFunction.i_xAcknowledge := TRUE;
+
+    IF fbBPTM_TestBasicFunction.eBPTMState = E_BPTMState.Idle THEN
+
+        AssertFalse(fbBPTM_TestBasicFunction.bDone, 'Done should clear on acknowledgement');
+        AssertFalse(fbBPTM_TestBasicFunction.bBusy, 'Busy should be false after acknowledgement');
+
+        fbBPTM_TestBasicFunction.i_xAcknowledge := FALSE;
+
+        TEST_FINISHED_NAMED('BPTM Holds Done Until Acknowledged');
+        TEST_FINISHED_NAMED('BPTMTest');
+
+        eTestStep := E_BPTMTestStates.TestComplete;
+    END_IF
 
 END_CASE
 ]]></ST>
@@ -353,6 +378,9 @@ WHILE fbBPTMDiscCycles.eBPTMState <> E_BPTMState.Idle DO
     fbBPTMDiscCycles.i_nRequestedAssertionID := nFirstReqID;
     fbBPTMDiscCycles.i_stRequestedAssertion := stFirstReq;
 
+    // Acknowledge the latched done so the BPTM can return to Idle
+    fbBPTMDiscCycles.i_xAcknowledge := fbBPTMDiscCycles.eBPTMState = E_BPTMState.Done;
+
     fbBPTMDiscCycles(fbArbiter:=fbArbDisc);
     fbSubSysIODisc(LA:=fbArbDisc, FFO:=ffo);
 
@@ -426,6 +454,9 @@ FOR nCycleLim := 1 TO cCycle DO
             BPTMUnderTest.i_nRequestedAssertionID := nFirstReqID;
             BPTMUnderTest.i_stRequestedAssertion := stFirstReq;
         END_IF
+
+        // Acknowledge the latched done so the BPTM can return to Idle
+        BPTMUnderTest.i_xAcknowledge := BPTMUnderTest.eBPTMState = E_BPTMState.Done;
 
         BPTMUnderTest(fbArbiter:=fbArbiter);
         ArbIO(LA:=fbArbiter, FFO := ffo);

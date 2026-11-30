@@ -16,7 +16,9 @@ TYPE E_BPTMTestStates :
     AnotherState := 500,
     Retry := 1000,
     Done := 8000,
-    Error := 9000
+    AcknowledgeDone := 8500,
+    Error := 9000,
+    TestComplete := 9500
 );
 END_TYPE
 ]]></Declaration>

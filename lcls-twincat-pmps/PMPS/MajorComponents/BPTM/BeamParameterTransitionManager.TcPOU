@@ -4,8 +4,21 @@
     <Declaration><![CDATA[(*
 Implements the procedure for safely transitioning between device states.
 
+Usage:
+Connect the local arbiter to fbArbiter and request a transition assertion and a final
+assertion by ID. q_xTransitionAuthorized is the permit for the device to move; signal
+the end of the move on i_xDoneMoving (rising edge) or i_xMoving (falling edge).
+
+The result of the transition is latched: on completion the BPTM enters Done and holds
+bDone TRUE (and stays in Done) until the caller acknowledges it with i_xAcknowledge,
+which clears bDone and returns the BPTM to Idle. bDone is also cleared by bError and by
+a new transition request, which supersedes the previous result.
+
 NOTE:
 The BPTM will throw an error if the arbiter does not have enough space for the transition and new final assertion.
+
+History:
+2026-11-30 taio-generic-0 - Added i_xAcknowledge; Done is now held until acknowledged (audit finding #1390).
 
  *)
 {attribute 'no_check'}
@@ -31,6 +44,9 @@ VAR_INPUT
 
     // Rising edge to cycle back through the BPTM process. Use if something in the process timed out or failed. This will interrupt a current process
     bRetry : BOOL := FALSE;
+
+    // Acknowledge the latched result. Only acted on while in the Done state: clears bDone and returns the BPTM to Idle
+    i_xAcknowledge : BOOL := FALSE;
 END_VAR
 VAR_OUTPUT
 
@@ -39,8 +55,8 @@ VAR_OUTPUT
     bError : BOOL; // Set if some issue occurs within the bptm
     nErrId : UINT; // Set to non-zero to help understand the error.
 
-    bDone : BOOL;
-    bBusy : BOOL;
+    bDone : BOOL; // Set when the transition completes, held TRUE until the caller acknowledges it
+    bBusy : BOOL; // TRUE while the BPTM is working through a transition
 
 END_VAR
 
@@ -109,6 +125,7 @@ IF nTargetAssertionID <> i_nRequestedAssertionID OR rtRetry.Q THEN
     bError := FALSE;
     nErrID := 0;
 
+    // A new request supersedes the previous result: drop the latched done and start over
     bDone := FALSE;
     bBusy := TRUE;
 
@@ -181,10 +198,16 @@ CASE eBPTMState OF
         END_IF
 
     Done:
-        bDone := TRUE;
-        bFirstMove := FALSE;
-        LogActions('Returning to idle');
-        eBPTMState := E_BPTMState.Idle;
+        // Latched result: hold Done until the caller acknowledges it
+        IF xEntry THEN
+            bDone := TRUE;
+            bFirstMove := FALSE;
+            LogActions('Transition done, awaiting acknowledgement');
+        ELSIF i_xAcknowledge THEN
+            bDone := FALSE;
+            LogActions('Done acknowledged, returning to idle');
+            eBPTMState := E_BPTMState.Idle;
+        END_IF
 
     Error:
         bError := TRUE;
