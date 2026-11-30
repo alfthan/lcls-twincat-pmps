@@ -39,8 +39,8 @@ VAR
     sPath: STRING;
     bFAULT_OK:BOOL :=FALSE;
     FFO    :    FB_FastFault :=(
-        i_Desc := 'Fault occurs when the temprature trip point is reached',
-        i_TypeCode := 16#f700);
+        i_Desc := 'Fault occurs when the pressure trip point is reached',
+        i_TypeCode := 16#f701); // Pressure-threshold fast fault: distinct from FB_TempSensor_FFO (16#f700)
     rtRESET	:	R_TRIG;
     ftFAULT	:	F_TRIG;
     fbLogger : FB_LogMessage := (eSubsystem:=E_SubSystem.MPS, nMinTimeViolationAcceptable:=10);
@@ -75,11 +75,11 @@ FFO(i_xOK := bFAULT_OK OR bVeto,
 rtRESET(CLK:=FFO.i_xOK);
 
 IF(ftFAULT.Q) THEN
-    fbLogger(sMsg := 'Temp Threshold Fault, beam off', eSevr:=TcEventSeverity.Critical);
+    fbLogger(sMsg := 'Pressure Threshold Fault, beam off', eSevr:=TcEventSeverity.Critical);
 END_IF
 
 IF(rtRESET.Q) THEN
-    fbLogger(sMsg := 'Temp Threshold Fault condition clear', eSevr:=TcEventSeverity.Info);
+    fbLogger(sMsg := 'Pressure Threshold Fault condition clear', eSevr:=TcEventSeverity.Info);
 END_IF
 
 ]]></ST>
