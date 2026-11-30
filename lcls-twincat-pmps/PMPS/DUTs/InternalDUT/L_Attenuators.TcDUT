@@ -1,7 +1,51 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <DUT Name="L_Attenuators" Id="{fbbe85ee-383c-4931-afa7-af2367ddc0a1}">
-    <Declaration><![CDATA[{attribute 'qualified_only'}
+    <Declaration><![CDATA[(*
+    L_Attenuators - machine designations of the LCLS FEE attenuators.
+
+    PURPOSE
+        Names the two attenuators that sit in the Front End Enclosure and are
+        shared by the hutches downstream, so a beam-parameter request or a
+        device status can refer to one of them by its machine designation
+        instead of a bare number:
+            AT1L0   FEE combo gas/solid attenuator
+            AT2L0   FEE solid attenuator
+        The values are explicit, so designation -> number stays stable and the
+        number can also index the attenuator array of a beam parameter
+        (ST_BeamParams.astAttenuators).
+
+    USAGE
+        Members are accessed fully qualified because of the 'qualified_only'
+        attribute: write L_Attenuators.AT1L0, never AT1L0. The 'strict'
+        attribute forbids implicit conversions, so a value of this type is only
+        compared and assigned against L_Attenuators members. The 'to_string'
+        attribute makes TO_STRING(<value>) return the designation instead of
+        the number, which is what logs and diagnostics should print.
+
+    OBJECTIVES
+        - State in one place which FEE attenuators PMPS knows about, so the
+          designations are not repeated as literals in every consumer.
+        - Keep the numbering explicit and independent of the order in which the
+          members are declared.
+        - Keep the designations readable in diagnostics through the 'to_string'
+          attribute.
+
+    HISTORY
+        2021-09-08 / ghalym
+            Created as a plain DUT when the text-list support types were
+            removed (commit fcd0f2d); same members, values and comments as the
+            L_Attenuators text list it replaced.
+        2022-11-05 / ghalym
+            The 'to_string' attribute added with the JSON beam-parameter reader
+            (commit 4ad2c5b).
+        2026-11-30 / Scirix Agent
+            Added this header for audit finding #1355 (task #664): the type
+            jumped from its attributes straight into TYPE, leaving the meaning
+            of the designations and the history of the type undocumented for
+            maintainers.
+*)
+{attribute 'qualified_only'}
 {attribute 'strict'}
 {attribute 'to_string'}
 TYPE L_Attenuators :
