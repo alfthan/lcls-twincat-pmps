@@ -28,12 +28,23 @@ If a subsystem has any new or changed preemptive requests you should see the coh
 If the cohort number is incrementing out of control, it usually means the subsysetm has some preemptive
 request loop (two arbiters elevating to each other), or there is a RequestAdd, RequestRemove loop.
 
+Bridge health is derived by FB_BridgeDiagnostics, the same block the subsystem side uses, so a
+local terminal that is not OP, an absent or not-OP far side, a working counter error, a frozen
+TxPDO toggle and an invalid inbound payload all latch ffPMPSIO_Disconnect, instead of only the
+two raw SYNC-input bits. This FB's I/O variables are linked in the arbiter PLC's I/O
+configuration (each subsystem has its own bridge terminal, so there is no TcLinkTo here): link
+nBridgeState to that bridge's InfoData^State, or it reads 0 (not OP) and trips the fault.
+
 *)
 FUNCTION_BLOCK FB_ArbiterToSubSys_IO
 VAR_INPUT
     RequestingSystemID	:	DWORD := PMPS_GVL.EXCLUDED_ASSERTION_ID; // System ID for making requests to the supreme arbiter
     sName : STRING := 'ArbiterToSubSys';
     Reset : BOOL;
+    // max time the TxPDO toggle may stay unchanged before inbound data is called stale
+    tStaleTimeout : TIME := T#5S;
+    // hold length after a RequestedBP.xValid falling edge before trusting health again, in task cycles
+    nDebounceCycles : UDINT := 100;
 END_VAR
 VAR_OUTPUT
 END_VAR
@@ -71,9 +82,13 @@ VAR
         field: ZNAM OK
         field: ONAM Error'}
     i_TxPDOToggle AT %I* : BOOL; // TxPDO toggle
+    // EL6692/EL6695 local ESM state (InfoData^State), low nibble is the EtherCAT state
+    nBridgeState AT %I* : WORD;
 
     // Fast faults
     ffPMPSIO_Disconnect : FB_FastFault := (i_Desc:='Issue w/ arbiter interface to subsystem, verify subsystem is OK, or ethercat connection.'); // Fast fault for ethercat issues
+    // Link/data health derivation, shared with FB_SubSysToArbiter_IO
+    fbDiag : FB_BridgeDiagnostics;
     nActiveCohort : UDINT := 0; // Active cohort. Updated to the req. number from the sub system after request is confirmed.
     nRequestedCohort : UDINT := 0;
     rtToggle : R_TRIG;
@@ -120,10 +135,24 @@ o_CurrentBP.xValid := TRUE; // This is set and held true here every cycle to pro
 //////////////////////////////////////
 // Verifying the ethercat interface health
 /////////////////////////////////////
-// Both of these values should be 0 for a fully valid exchange
-ffPMPSIO_Disconnect.i_xOK := NOT i_WcState AND NOT i_TxPDOState;
+// One shared derivation (FB_BridgeDiagnostics), so this direction of the bridge agrees with the
+// subsystem side: local ESM not OP, far side absent or not OP, working counter error, a frozen
+// TxPDO toggle and an invalid inbound payload all count, not just the two raw SYNC-input bits.
+fbDiag(
+    sName := sName,
+    nBridgeState := nBridgeState,
+    bExternalDeviceNotConnected := i_Connected,
+    bTxPdoState := i_TxPDOState,
+    bTxPdoToggle := i_TxPDOToggle,
+    bWcState := i_WcState,
+    i_xPayloadValid := i_RequestedBP.xValid,
+    tStaleTimeout := tStaleTimeout,
+    nDebounceCycles := nDebounceCycles
+);
 
+// i_xOK follows the corroborated verdict, so a single raw bit cannot mask or trip the fault
 ffPMPSIO_Disconnect(
+    i_xOK := NOT fbDiag.bBridgeConfirmedBad,
     io_fbFFHWO := fbFFHWO,
     i_xReset := Reset,
     i_DevName := sName,

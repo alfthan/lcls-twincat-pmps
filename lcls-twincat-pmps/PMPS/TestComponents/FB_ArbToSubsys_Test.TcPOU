@@ -11,7 +11,8 @@ VAR
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[BasicFunction();]]></ST>
+      <ST><![CDATA[BasicFunction();
+BridgeDiagnostics();]]></ST>
     </Implementation>
     <Method Name="BasicFunction" Id="{3c4c05f2-7e24-41a0-b488-1e2c73951edf}">
       <Declaration><![CDATA[{attribute 'no_check'}
@@ -107,6 +108,119 @@ TEST('Request has become active');
 TEST_FINISHED_NAMED('Request has become active');
 
 ]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="BridgeDiagnostics" Id="{7f3c9d21-5a4e-4b8e-9d6f-2c1b8a5e4f30}">
+      <Declaration><![CDATA[// Checks that the shared bridge diagnostics drive ffPMPSIO_Disconnect, so a local terminal that is
+// not OP, an absent or not-OP far side, a working counter error and stale inbound data all trip a
+// fast fault instead of only the two raw SYNC-input bits.
+METHOD BridgeDiagnostics
+VAR_INPUT
+END_VAR
+VAR CONSTANT
+    // E_EcCommState.eEcState_OP: low nibble of the EL669x InfoData^State word when the terminal is OP
+    nEcStateOp : WORD := 16#0008;
+    // E_EcCommState.eEcState_INIT: a local terminal that is not OP
+    nEcStateInit : WORD := 16#0001;
+    // default stale timeout of FB_BridgeDiagnostics, restored after the stale-data case
+    tDefaultStaleTimeout : TIME := T#5S;
+    // used for the stale-data case, where the TxPDO toggle is deliberately held constant
+    tNoStaleTimeout : TIME := T#0S;
+END_VAR
+VAR_INST
+    fbArbiter : FB_Arbiter(1);
+
+    fbArbToSubSys : FB_ArbiterToSubSys_IO := (RequestingSystemID := 42);
+
+    FFO : FB_HardwareFFOutput; // Dummy FFO not important for these tests
+
+    // There is no ethercat here, so the diagnostics inputs are driven directly
+    pnBridgeState : POINTER TO WORD;
+    pbExternalDeviceNotConnected : POINTER TO BOOL;
+    pbWcState : POINTER TO BOOL;
+    pbTxPdoState : POINTER TO BOOL;
+    pbTxPdoToggle : POINTER TO BOOL;
+    pbPayloadValid : POINTER TO BOOL;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[// Every verdict of FB_BridgeDiagnostics is a pure function of the current diagnostics inputs, so
+// each case below drives the inputs and re-invokes the FB within the same cycle.
+pnBridgeState := ADR(fbArbToSubSys.nBridgeState);
+pbExternalDeviceNotConnected := ADR(fbArbToSubSys.i_Connected);
+pbWcState := ADR(fbArbToSubSys.i_WcState);
+pbTxPdoState := ADR(fbArbToSubSys.i_TxPDOState);
+pbTxPdoToggle := ADR(fbArbToSubSys.i_TxPDOToggle);
+pbPayloadValid := ADR(fbArbToSubSys.i_RequestedBP.xValid);
+
+// Healthy bridge, far side running
+pnBridgeState^ := nEcStateOp;
+pbExternalDeviceNotConnected^ := FALSE;
+pbWcState^ := FALSE;
+pbTxPdoState^ := FALSE;
+pbPayloadValid^ := TRUE;
+fbArbToSubSys(Arbiter := fbArbiter, fbFFHWO := FFO);
+
+TEST('Bridge healthy');
+AssertFalse(fbArbToSubSys.fbDiag.bBridgeConfirmedBad, 'Healthy bridge reported as confirmed bad');
+AssertTrue(fbArbToSubSys.ffPMPSIO_Disconnect.i_xOK, 'Fast fault i_xOK not driven by the bridge diagnostics');
+TEST_FINISHED_NAMED('Bridge healthy');
+
+// Local terminal not OP
+pnBridgeState^ := nEcStateInit;
+fbArbToSubSys(Arbiter := fbArbiter, fbFFHWO := FFO);
+
+TEST('Bridge local not OP');
+AssertTrue(fbArbToSubSys.fbDiag.bBridgeConfirmedBad, 'Local terminal not OP did not confirm the bridge bad');
+AssertFalse(fbArbToSubSys.ffPMPSIO_Disconnect.i_xOK, 'Fast fault i_xOK not driven by the bridge diagnostics');
+TEST_FINISHED_NAMED('Bridge local not OP');
+
+// Far side absent
+pnBridgeState^ := nEcStateOp;
+pbExternalDeviceNotConnected^ := TRUE;
+fbArbToSubSys(Arbiter := fbArbiter, fbFFHWO := FFO);
+
+TEST('Bridge far side not connected');
+AssertTrue(fbArbToSubSys.fbDiag.bBridgeConfirmedBad, 'Absent far side did not confirm the bridge bad');
+AssertFalse(fbArbToSubSys.ffPMPSIO_Disconnect.i_xOK, 'Fast fault i_xOK not driven by the bridge diagnostics');
+TEST_FINISHED_NAMED('Bridge far side not connected');
+
+// Far side not OP
+pbExternalDeviceNotConnected^ := FALSE;
+pbTxPdoState^ := TRUE;
+fbArbToSubSys(Arbiter := fbArbiter, fbFFHWO := FFO);
+
+TEST('Bridge far side not OP');
+AssertTrue(fbArbToSubSys.fbDiag.bBridgeConfirmedBad, 'Far side not OP did not confirm the bridge bad');
+AssertFalse(fbArbToSubSys.ffPMPSIO_Disconnect.i_xOK, 'Fast fault i_xOK not driven by the bridge diagnostics');
+TEST_FINISHED_NAMED('Bridge far side not OP');
+
+// Working counter error
+pbTxPdoState^ := FALSE;
+pbWcState^ := TRUE;
+fbArbToSubSys(Arbiter := fbArbiter, fbFFHWO := FFO);
+
+TEST('Bridge working counter error');
+AssertTrue(fbArbToSubSys.fbDiag.bBridgeConfirmedBad, 'Working counter error did not confirm the bridge bad');
+AssertFalse(fbArbToSubSys.ffPMPSIO_Disconnect.i_xOK, 'Fast fault i_xOK not driven by the bridge diagnostics');
+TEST_FINISHED_NAMED('Bridge working counter error');
+
+// Stale inbound data: TxPDO toggle held constant and no stale timeout
+pbWcState^ := FALSE;
+fbArbToSubSys(Arbiter := fbArbiter, fbFFHWO := FFO, tStaleTimeout := tNoStaleTimeout);
+
+TEST('Bridge data stale');
+AssertTrue(fbArbToSubSys.fbDiag.bBridgeConfirmedBad, 'Stale inbound data did not confirm the bridge bad');
+AssertFalse(fbArbToSubSys.ffPMPSIO_Disconnect.i_xOK, 'Fast fault i_xOK not driven by the bridge diagnostics');
+TEST_FINISHED_NAMED('Bridge data stale');
+
+// Recovery: the verdict follows the live diagnostics again
+fbArbToSubSys(Arbiter := fbArbiter, fbFFHWO := FFO, tStaleTimeout := tDefaultStaleTimeout);
+
+TEST('Bridge recovered');
+AssertFalse(fbArbToSubSys.fbDiag.bBridgeConfirmedBad, 'Recovered bridge still reported as confirmed bad');
+AssertTrue(fbArbToSubSys.ffPMPSIO_Disconnect.i_xOK, 'Fast fault i_xOK not driven by the bridge diagnostics');
+TEST_FINISHED_NAMED('Bridge recovered');]]></ST>
       </Implementation>
     </Method>
   </POU>
