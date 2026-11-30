@@ -12,19 +12,145 @@ VAR
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[]]></ST>
+      <ST><![CDATA[BPRequestorSafeGuardFunctionality();]]></ST>
     </Implementation>
     <Method Name="BPRequestorSafeGuardFunctionality" Id="{7127eb59-b63a-41f4-ac69-34ca4a2c3b46}">
       <Declaration><![CDATA[METHOD PRIVATE BPRequestorSafeGuardFunctionality
+(* Cycle driven test of the BP requestor.
+
+   The test stacks a device arbiter below the BP requestor and advances the
+   cohort handshake one PLC cycle at a time, verifying that
+   - the requestor holds the safe BP while no request has been elevated
+   - an elevated request is propagated to the requestor output and reported as applied
+   - the request only becomes active in arbitration once the requestor confirmed the cohort
+   - a faulted device replaces its request with the safe assertion, which resets the
+     requested beam to safe and becomes active through the same handshake
+
+   History:
+   taio 2025-11-30 - implemented cycle driven assertions on safe state, Done and Error behaviour
+*)
 VAR_INPUT
 END_VAR
 VAR
-    fbBPR    :    FB_BPRequestor;
-END_VAR]]></Declaration>
-      <Implementation>
-        <ST><![CDATA[TEST('Reset Beam to Safe if Arbiter Faulted');
+    stPermissiveReq : ST_BeamParams := (nTran := 0.5, neVRange := 16#0000FFFF, nRate := 100, nBCRange := 2#0000_0000_0000_1111); // Beam the line requests in normal operation
+    stSafeReq : ST_BeamParams := (nTran := 0, neVRange := 0, nRate := 0, nBCRange := 0); // Beam a faulted device asserts to reset the line
+END_VAR
+VAR_INST
+    fbBPR    :    FB_BPRequestor; // Block under test
+    fbArbiter : FB_Arbiter(1); // Arbiter whose arbitrated request is elevated through the requestor
 
-]]></ST>
+    nStep : INT := 0; // Current test step, see the constant list below
+    Cycle : INT := 0; // Cycle counter, incremented once per PLC cycle
+    xTestFinished : BOOL; // Set once the test result has been reported
+END_VAR
+VAR CONSTANT
+    nDeviceID : DWORD := 42; // Request ID of the simulated device
+    CycleLimit : INT := 50; // Watchdog, the sequence below completes in a handful of cycles
+
+    nStepSafeDefault : INT := 0; // No request elevated yet, requestor must hold the safe BP
+    nStepRequest : INT := 1; // Device registers its permissive request
+    nStepPropagated : INT := 2; // Requestor propagated the request, request not active yet
+    nStepActive : INT := 3; // Requestor confirmed the cohort, request is active
+    nStepFault : INT := 4; // Device faults and asserts the safe BP instead
+    nStepSafe : INT := 5; // Requestor propagated the safe BP, safe request not active yet
+    nStepSafeActive : INT := 6; // Safe BP confirmed active, test complete
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[IF xTestFinished THEN
+    RETURN;
+END_IF
+
+TEST('Reset Beam to Safe if Arbiter Faulted');
+
+Cycle := Cycle + 1;
+
+// Watchdog: the sequence below completes in a fixed, small number of cycles
+IF Cycle > CycleLimit THEN
+    AssertTrue(FALSE, 'BP requestor safe guard test did not complete within its cycle limit');
+    xTestFinished := TRUE;
+    TEST_FINISHED_NAMED('Reset Beam to Safe if Arbiter Faulted');
+    RETURN;
+END_IF
+
+// Simulate one cycle of the arbiter PLC: the arbiter elevates its request through the requestor
+fbBPR(Arbiter := fbArbiter);
+
+CASE nStep OF
+
+nStepSafeDefault:
+    // Nothing is requested, the requestor must never ask for a permissive beam
+    AssertTrue(fbBPR.q_ReqBP.nTran = stSafeReq.nTran
+            AND fbBPR.q_ReqBP.nRate = stSafeReq.nRate
+            AND fbBPR.q_ReqBP.neVRange = stSafeReq.neVRange
+            AND fbBPR.q_ReqBP.nBCRange = stSafeReq.nBCRange,
+        'BP requestor should hold the safe BP before any request is elevated');
+    AssertFalse(fbArbiter.CheckRequest(nDeviceID),
+        'Device request reported active before it was registered');
+
+    nStep := nStepRequest;
+
+nStepRequest:
+    // A device asks for the permissive beam
+    AssertTrue(fbArbiter.AddRequest(nReqID := nDeviceID, stReqBP := stPermissiveReq, sDevName := 'Device'),
+        'Arbiter rejected the device request');
+
+    nStep := nStepPropagated;
+
+nStepPropagated:
+    // The request was elevated during the previous cycle and must reach the output
+    AssertFalse(F_DifferentBeamParams(stPermissiveReq, fbBPR.q_ReqBP),
+        'Elevated request was not propagated to the BP requestor output');
+    AssertTrue(fbBPR.CheckRequest(nDeviceID),
+        'BP requestor did not report the elevated BP as applied');
+    AssertFalse(fbArbiter.CheckRequest(nDeviceID),
+        'Device request became active before the BP requestor confirmed the new cohort');
+
+    nStep := nStepActive;
+
+nStepActive:
+    // The requestor confirmed the cohort, so the device request is now active in arbitration
+    AssertTrue(fbArbiter.CheckRequest(nDeviceID),
+        'Device request did not become active after the BP requestor confirmed the cohort');
+    AssertFalse(F_DifferentBeamParams(stPermissiveReq, fbBPR.q_ReqBP),
+        'BP requestor output changed without a new request');
+
+    nStep := nStepFault;
+
+nStepFault:
+    // The device faults and asserts the safe BP instead of its permissive request
+    AssertTrue(fbArbiter.RemoveRequest(nDeviceID),
+        'Arbiter failed to remove the permissive request');
+    AssertTrue(fbArbiter.AddRequest(nReqID := nDeviceID, stReqBP := stSafeReq, sDevName := 'Faulted Device'),
+        'Arbiter rejected the safe request of the faulted device');
+
+    nStep := nStepSafe;
+
+nStepSafe:
+    // The safe request is elevated exactly like any other request
+    AssertTrue(fbBPR.q_ReqBP.nTran = stSafeReq.nTran
+            AND fbBPR.q_ReqBP.nRate = stSafeReq.nRate
+            AND fbBPR.q_ReqBP.neVRange = stSafeReq.neVRange
+            AND fbBPR.q_ReqBP.nBCRange = stSafeReq.nBCRange,
+        'BP requestor did not reset the requested BP to safe after the device faulted');
+    AssertTrue(fbBPR.CheckRequest(nDeviceID),
+        'BP requestor did not report the safe BP as applied');
+    AssertFalse(fbArbiter.CheckRequest(nDeviceID),
+        'Safe request became active before the BP requestor confirmed the new cohort');
+
+    nStep := nStepSafeActive;
+
+nStepSafeActive:
+    // The safe BP is the active request now, the line is held at a safe state
+    AssertTrue(fbArbiter.CheckRequest(nDeviceID),
+        'Safe request did not become active after the BP requestor confirmed the cohort');
+    AssertFalse(F_DifferentBeamParams(stSafeReq, fbBPR.q_ReqBP),
+        'Requested BP is not held at the safe state');
+
+    xTestFinished := TRUE;
+    TEST_FINISHED_NAMED('Reset Beam to Safe if Arbiter Faulted');
+
+END_CASE]]></ST>
       </Implementation>
     </Method>
   </POU>

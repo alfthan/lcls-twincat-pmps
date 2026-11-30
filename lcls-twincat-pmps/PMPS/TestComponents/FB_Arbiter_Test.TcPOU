@@ -20,40 +20,155 @@ DoS();]]></ST>
     </Implementation>
     <Method Name="ArbiterCapacity" Id="{f24e572d-11ee-48d8-ae26-2ae1990f129e}">
       <Declaration><![CDATA[METHOD ArbiterCapacity
+(* Cycle driven capacity test for FB_Arbiter.
+
+   The test advances the arbiter by at most one request per PLC cycle, mimicking
+   the devices that register and remove assertions in the field. It verifies that
+   the arbiter accepts every request it declares capacity for, that every accepted
+   request can be found again in the assertion pool, that invalid requests are
+   refused without consuming capacity and that the capacity is released again when
+   the requests are removed.
+
+   History:
+   A. Wallace 2020-06-26 - created stub
+   taio       2025-11-30 - implemented cycle driven assertions on capacity and counts
+*)
 VAR_INPUT
 END_VAR
 VAR
-    nId    :    DWORD := 1;
-    stReq    :    ST_BeamParams := (nTran:=12);
+    stReq    :    ST_BeamParams := (nTran:=12); // Request set not used by this test
 
-    nRandID : DWORD;
-    testReq : ST_BeamParams := (neVRange := 16#FFEE, nRate:=33);
+    nRandID : DWORD; // Spare request ID, not used by this test
+    testReq : ST_BeamParams := (nTran := 0.5, neVRange := 16#FFEE, nRate:=33, nBCRange:=2#0000_0000_0000_1111); // Request loaded into every assertion slot
 
-    idx : DWORD;
+    idx : DWORD; // Request ID used while filling and draining the arbiter
 
 END_VAR
 VAR_INST
-    fbArbCapacityTest    :    FB_Arbiter(1);
+    fbArbCapacityTest    :    FB_Arbiter(1); // Arbiter under test, requests are made directly
 
-    Cycle : INT := 0;
+    Cycle : INT := 0; // Cycle counter, incremented once per PLC cycle
 
-    CycleLimit : INT := 20;
+    CycleLimit : INT := 100; // Watchdog, cycles required to fill, verify and drain the arbiter
+
+    nStep : INT := 0; // Current test step, see the constant list below
+
+    nAccepted : UDINT; // Number of requests the arbiter has accepted so far
+
+    xTestFinished : BOOL; // Set once the test result has been reported
 
 END_VAR
 VAR CONSTANT
-    SysID : DWORD := 42;
+    SysID : DWORD := 42; // ID of the arbiter under test
+
+    nStepEmpty : INT := 0; // Verify the fresh arbiter is empty
+    nStepFill : INT := 1; // Load one request per cycle up to the declared capacity
+    nStepFull : INT := 2; // Verify the full arbiter holds every accepted request
+    nStepDrain : INT := 3; // Remove one request per cycle
+    nStepDrained : INT := 4; // Verify the drained arbiter released its capacity
 END_VAR
 ]]></Declaration>
       <Implementation>
-        <ST><![CDATA[
-TEST('Arbiter Capcity');
-    // Fill the arbiter
+        <ST><![CDATA[IF xTestFinished THEN
+    RETURN;
+END_IF
+
+TEST('Arbiter Capacity');
+
+Cycle := Cycle + 1;
+
+// Watchdog: every step below is bounded by PMPS_PARAM.MAX_ASSERTIONS cycles
+IF Cycle > CycleLimit THEN
+    AssertTrue(FALSE, 'Arbiter capacity test did not complete within its cycle limit');
+    xTestFinished := TRUE;
+    TEST_FINISHED_NAMED('Arbiter Capacity');
+    RETURN;
+END_IF
+
+CASE nStep OF
+
+nStepEmpty:
+    // A fresh arbiter holds no assertions and arbitrates to the full beam constant
+    AssertTrue(fbArbCapacityTest.nEntryCount = 0,
+        'Arbiter should be empty before the first request');
+    AssertFalse(F_DifferentBeamParams(PMPS_GVL.cstFullBeam, fbArbCapacityTest.GetArbitratedBP()),
+        'Empty arbiter should arbitrate to the full beam constant');
+
+    nStep := nStepFill;
+
+nStepFill:
+    // Load one request per cycle, the arbiter must accept every request inside its declared capacity
+    IF idx < PMPS_PARAM.MAX_ASSERTIONS THEN
+        idx := idx + 1;
+        IF fbArbCapacityTest.AddRequest(nReqID := idx, stReqBP := testReq,
+                sDevName := CONCAT('Device #', TO_STRING(idx))) THEN
+            nAccepted := nAccepted + 1;
+        ELSE
+            AssertTrue(FALSE, CONCAT('Arbiter rejected a request inside its declared capacity: ', TO_STRING(idx)));
+        END_IF
+        AssertTrue(fbArbCapacityTest.nEntryCount = nAccepted,
+            CONCAT('Arbiter entry count does not match the accepted requests: ', TO_STRING(nAccepted)));
+    ELSE
+        nStep := nStepFull;
+    END_IF
+
+nStepFull:
+    // Every request inside the declared capacity must have been accepted and stored
+    AssertTrue(fbArbCapacityTest.nEntryCount = PMPS_PARAM.MAX_ASSERTIONS,
+        'Arbiter did not fill up to its declared capacity');
     FOR idx := 1 TO PMPS_PARAM.MAX_ASSERTIONS DO
-        fbArbCapacityTest.AddRequest(nReqID := idx, stReqBP := testReq, sDevName:= CONCAT('Device #', TO_STRING(idx)));
+        AssertTrue(fbArbCapacityTest.CheckRequestInPool(idx),
+            CONCAT('Accepted request is missing from the arbiter pool: ', TO_STRING(idx)));
     END_FOR
 
-TEST_FINISHED();
-]]></ST>
+    // The arbitrated BP must be composed of the loaded requests, not the full beam
+    AssertFalse(F_DifferentBeamParams(testReq, fbArbCapacityTest.GetArbitratedBP()),
+        'Arbitrated BP does not reflect the requests loaded into the arbiter');
+
+    // Invalid requests are refused and must not consume capacity
+    AssertFalse(fbArbCapacityTest.AddRequest(nReqID := 1, stReqBP := testReq, sDevName := 'Duplicate ID'),
+        'Duplicate request ID accepted by the arbiter');
+    AssertFalse(fbArbCapacityTest.AddRequest(nReqID := 0, stReqBP := testReq, sDevName := 'Zero ID'),
+        'Request ID zero accepted by the arbiter');
+    AssertFalse(fbArbCapacityTest.AddRequest(nReqID := PMPS_GVL.EXCLUDED_ASSERTION_ID, stReqBP := testReq,
+            sDevName := 'Excluded ID'),
+        'Excluded assertion ID accepted by the arbiter');
+    AssertTrue(fbArbCapacityTest.nEntryCount = PMPS_PARAM.MAX_ASSERTIONS,
+        'A refused request consumed arbiter capacity');
+
+    idx := 0;
+    nStep := nStepDrain;
+
+nStepDrain:
+    // Release the capacity again, one request per cycle
+    IF idx < PMPS_PARAM.MAX_ASSERTIONS THEN
+        idx := idx + 1;
+        IF fbArbCapacityTest.RemoveRequest(idx) THEN
+            nAccepted := nAccepted - 1;
+        ELSE
+            AssertTrue(FALSE, CONCAT('Arbiter failed to remove an accepted request: ', TO_STRING(idx)));
+        END_IF
+        AssertTrue(fbArbCapacityTest.nEntryCount = nAccepted,
+            CONCAT('Arbiter entry count does not match the removed requests: ', TO_STRING(idx)));
+    ELSE
+        nStep := nStepDrained;
+    END_IF
+
+nStepDrained:
+    // The drained arbiter is empty again and must have released its capacity
+    AssertTrue(fbArbCapacityTest.nEntryCount = 0,
+        'Arbiter still holds requests after removing all of them');
+    AssertFalse(F_DifferentBeamParams(PMPS_GVL.cstFullBeam, fbArbCapacityTest.GetArbitratedBP()),
+        'Drained arbiter should arbitrate to the full beam constant');
+    AssertTrue(fbArbCapacityTest.AddRequest(nReqID := 1, stReqBP := testReq, sDevName := 'Device #1'),
+        'Arbiter did not release its capacity after the requests were removed');
+    AssertTrue(fbArbCapacityTest.nEntryCount = 1,
+        'Arbiter did not hold the request reserved after the drain');
+
+    xTestFinished := TRUE;
+    TEST_FINISHED_NAMED('Arbiter Capacity');
+
+END_CASE]]></ST>
       </Implementation>
     </Method>
     <Method Name="Arbitration" Id="{c3caf704-ac1c-41da-98d7-fd2af820601b}">
