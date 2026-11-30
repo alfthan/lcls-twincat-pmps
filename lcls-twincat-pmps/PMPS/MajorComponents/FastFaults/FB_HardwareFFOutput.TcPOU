@@ -74,6 +74,11 @@ VAR
         eSubsystem := E_Subsystem.MPS,
         nMinTimeViolationAcceptable := PMPS_PARAM.MAX_FAST_FAULTS);
 
+    // One override block per fast-fault slot. It owns the override timer, its
+    // log flags and edge detectors so that ST_FFOverride carries only the EPICS
+    // command and status data.
+    aFFOverride : ARRAY[1..FF_ARRAY_UPPER_BOUND] OF FB_FFOverride;
+
 END_VAR]]></Declaration>
     <Implementation>
       <ST><![CDATA[// <TODO> latch off beam if DI card status goes bad]]></ST>
@@ -106,9 +111,7 @@ END_VAR
 VAR
     FF : REFERENCE TO ST_FF;
     EvalIdx: DINT := 1;
-END_VAR
-VAR CONSTANT
-    MaxTime : DINT:= 4294080;(*49.7 days*)
+    dtNow : DT; // UTC time of this cycle, handed to every override block
 END_VAR
 ]]></Declaration>
       <Implementation>
@@ -120,44 +123,19 @@ fbGetTimeZone(sNetID:=i_sNetID,bExecute:=TRUE,tTimeout:=T#10S);
 fbTime_to_UTC(in:= fbTime.systemTime , tzInfo:=fbGetTimeZone.tzInfo);
 q_xValidSyncTime := fbTime.bValid AND NOT fbGetTimeZone.bError;
 
+dtNow := SystemTime_TO_DT(fbTime_to_UTC.out);
+
 FOR EvalIdx := 1 TO FF_ARRAY_UPPER_BOUND DO
 
     FF REF= astFF[EvalIdx];
 
-    IF NOT FF.Info.InUse THEN
-        CONTINUE;
-    ELSE
-        // Veto timer
-        IF FF.Ovrd.Deactivate THEN
-            FF.Ovrd.Timer.PT := T#0s; // Only needs to be set zero for one cycle
-        ELSIF FF.Ovrd.Activate THEN
-            FF.Ovrd.StartDT:= TO_DINT(TO_DT(SystemTime_TO_DT(fbTime_to_UTC.out)));
-            IF (FF.Ovrd.StartDT < FF.Ovrd.Expiration) THEN
-                FF.Ovrd.Expiration:= LIMIT(0,FF.Ovrd.Expiration, FF.Ovrd.StartDT+MaxTime );
-                   FF.Ovrd.Timer.PT := TO_DT(FF.Ovrd.Expiration)- SystemTime_TO_DT(fbTime_to_UTC.out);
-            END_IF
-        END_IF
+    // The override block owns its timer, log flags and edge detectors;
+    // the struct it is handed carries only the EPICS commands and status.
+    aFFOverride[EvalIdx](
+        i_xRun := FF.Info.InUse,
+        i_dtNow := dtNow,
+        stOvrd := FF.Ovrd);
 
-        // UDINT conversions for ESS module compatibility.
-        FF.Ovrd.Timer(
-            IN := FF.Ovrd.Activate, // Rising edge activated
-            Q => FF.Ovrd.Active);
-
-        FF.Ovrd.tOvrdActivate(CLK:=FF.Ovrd.Active);
-        FF.Ovrd.OvrdActLogAck S= FF.Ovrd.tOvrdActivate.Q;
-
-        FF.Ovrd.tOvrdExpiring(CLK:=FF.Ovrd.Active);
-        FF.Ovrd.OvrdExpLogAck S= FF.Ovrd.tOvrdExpiring.Q;
-
-        FF.Ovrd.ElapsedTime := TIME_TO_UDINT(FF.Ovrd.Timer.ET);
-
-        FF.Ovrd.RemainingTime := MAX(0, TO_DINT(FF.Ovrd.Timer.PT) - FF.Ovrd.ElapsedTime);
-
-        // Clear pushbuttons
-        FF.Ovrd.Activate := FALSE;
-        FF.Ovrd.Deactivate := FALSE;
-
-    END_IF
 END_FOR
 ]]></ST>
       </Implementation>
@@ -210,24 +188,22 @@ FOR logIdx := 1 to FF_ARRAY_UPPER_BOUND do
             FF.FaultAck := FALSE;
         END_IF
 
-        IF FF.Ovrd.OvrdActLogAck THEN
+        IF aFFOverride[logIdx].PopActivationLog() THEN
 
             pmpsTypeCode := 2;
             FormulateLogJson(FF);
 
             fbLogger(sMsg := 'Override activated', eSevr:=TcEventSeverity.Warning);
 
-            FF.Ovrd.OvrdActLogAck := FALSE;
         END_IF
 
-        IF FF.Ovrd.OvrdExpLogAck THEN
+        IF aFFOverride[logIdx].PopExpirationLog() THEN
 
             pmpsTypeCode := 3;
             FormulateLogJson(FF);
 
             fbLogger(sMsg := 'Override released', eSevr:=TcEventSeverity.Warning);
 
-            FF.Ovrd.OvrdExpLogAck := FALSE;
         END_IF
 
         IF FF.ClearAck THEN

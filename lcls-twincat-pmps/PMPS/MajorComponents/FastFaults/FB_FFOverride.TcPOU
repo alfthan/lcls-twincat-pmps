@@ -1,0 +1,120 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_FFOverride" Id="{5308d79b-7b74-40af-ab9c-f845f285e382}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Fast Fault Override
+2026-11-30 Scirix Agent
+
+Owns the run logic and the internal state of one manual fast-fault override, the
+override cluster carried in ST_FF.Ovrd. ST_FFOverride carries only the EPICS
+command and status data (Duration/Expiration/StartDT, Activate/Deactivate,
+Active/ElapsedTime/RemainingTime); the state the override needs to sequence
+itself - the pulse timer, the log-event flags and the two edge detectors - lives
+in private VAR declarations of this block, so no caller can read or corrupt the
+sequencing.
+
+Usage: instantiate one per fast-fault slot of the owning FFO and call it once per
+cycle with that slot's interface struct, the cycle's UTC time and whether the
+slot is in use:
+
+    aFFOverride[i](i_xRun := FF.Info.InUse, i_dtNow := dtNow, stOvrd := FF.Ovrd);
+
+Objectives:
+- start a time-limited override on the rising edge of the Activate command, ending
+  at the EPICS-supplied Expiration (clamped to the largest span a TIME can hold)
+- release the override immediately when the Deactivate command is seen
+- publish Active, ElapsedTime and RemainingTime for EPICS
+- raise a one-shot flag for the activation and for the expiry, so the owning FFO
+  logs each event exactly once
+
+History:
+2026-11-30 Scirix Agent: created, moving Timer, OvrdActLogAck, OvrdExpLogAck,
+tOvrdActivate and tOvrdExpiring out of ST_FFOverride (audit finding: the EPICS
+interface struct carried function-block internal state).
+*)
+FUNCTION_BLOCK FB_FFOverride
+VAR_INPUT
+    i_xRun : BOOL; // TRUE while the owning fast-fault slot is registered with the FFO
+    i_dtNow : DT; // Current UTC time, used to turn the EPICS epoch into a timer preset
+END_VAR
+VAR_IN_OUT
+    stOvrd : ST_FFOverride; // Command/status interface of this override, the only surface callers see
+END_VAR
+VAR
+    fbOvrdTimer : TP; // Holds the override open for its duration after Activate, drives Active
+    rtOvrdActivate : R_TRIG; // Edge detector: start of an override, sets the activation log flag
+    ftOvrdExpiring : F_TRIG; // Edge detector: end of an override, sets the expiry log flag
+    xOvrdActLogAck : BOOL; // Latched: an override activation is waiting to be logged
+    xOvrdExpLogAck : BOOL; // Latched: an override expiry is waiting to be logged
+END_VAR
+VAR CONSTANT
+    MAX_OVERRIDE_TIME : DINT := 4294080; // Longest override the type allows, 49.7 days in seconds
+END_VAR]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[IF NOT i_xRun THEN
+    RETURN;
+END_IF
+
+// Veto timer
+IF stOvrd.Deactivate THEN
+    fbOvrdTimer.PT := T#0s; // Only needs to be set zero for one cycle
+ELSIF stOvrd.Activate THEN
+    stOvrd.StartDT := TO_DINT(i_dtNow);
+    IF (stOvrd.StartDT < stOvrd.Expiration) THEN
+        stOvrd.Expiration := LIMIT(0, stOvrd.Expiration, stOvrd.StartDT + MAX_OVERRIDE_TIME);
+        fbOvrdTimer.PT := TO_DT(stOvrd.Expiration) - i_dtNow;
+    END_IF
+END_IF
+
+// UDINT conversions for ESS module compatibility.
+fbOvrdTimer(
+    IN := stOvrd.Activate, // Rising edge activated
+    Q => stOvrd.Active);
+
+rtOvrdActivate(CLK := stOvrd.Active);
+xOvrdActLogAck S= rtOvrdActivate.Q;
+
+ftOvrdExpiring(CLK := stOvrd.Active);
+xOvrdExpLogAck S= ftOvrdExpiring.Q;
+
+stOvrd.ElapsedTime := TIME_TO_UDINT(fbOvrdTimer.ET);
+
+stOvrd.RemainingTime := MAX(0, TO_DINT(fbOvrdTimer.PT) - stOvrd.ElapsedTime);
+
+// Clear pushbuttons
+stOvrd.Activate := FALSE;
+stOvrd.Deactivate := FALSE;]]></ST>
+    </Implementation>
+    <Method Name="PopActivationLog" Id="{dd2c0b47-9a99-4b86-8150-46e8d7dbe4aa}">
+      <Declaration><![CDATA[(* Reports an override activation that has not been logged yet.
+Returns TRUE exactly once per activation and clears the pending flag, so the
+owning FFO emits the 'Override activated' event once. *)
+METHOD PopActivationLog : BOOL
+VAR_INPUT
+END_VAR
+VAR
+END_VAR]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[IF xOvrdActLogAck THEN
+    xOvrdActLogAck := FALSE;
+    PopActivationLog := TRUE;
+END_IF]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="PopExpirationLog" Id="{befda14c-bea4-49f0-9747-83a435d1c655}">
+      <Declaration><![CDATA[(* Reports an override expiry that has not been logged yet.
+Returns TRUE exactly once per expiry and clears the pending flag, so the owning
+FFO emits the 'Override released' event once. *)
+METHOD PopExpirationLog : BOOL
+VAR_INPUT
+END_VAR
+VAR
+END_VAR]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[IF xOvrdExpLogAck THEN
+    xOvrdExpLogAck := FALSE;
+    PopExpirationLog := TRUE;
+END_IF]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

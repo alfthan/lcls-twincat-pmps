@@ -324,6 +324,10 @@
       <SubType>Code</SubType>
       <LinkAlways>true</LinkAlways>
     </Compile>
+    <Compile Include="MajorComponents\FastFaults\FB_FFOverride.TcPOU">
+      <SubType>Code</SubType>
+      <LinkAlways>true</LinkAlways>
+    </Compile>
     <Compile Include="MajorComponents\FastFaults\FB_HardwareFFOutput.TcPOU">
       <SubType>Code</SubType>
       <LinkAlways>true</LinkAlways>
@@ -440,6 +444,9 @@
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="TestComponents\FB_FastFault_Test.TcPOU">
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="TestComponents\FB_FFOverride_Test.TcPOU">
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="TestComponents\FB_PhotonEnergyWatcher_Test.TcPOU">

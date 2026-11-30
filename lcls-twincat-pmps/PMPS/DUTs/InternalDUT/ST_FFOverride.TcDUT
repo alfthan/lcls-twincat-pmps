@@ -25,13 +25,13 @@ STRUCT
         pv: Activate
         io: o
      '}
-    Activate : BOOL;
+    Activate : BOOL; // Command: request an override of this fast fault
 
     {attribute 'pytmc' := '
         pv: Deactivate
         io: o
      '}
-    Deactivate : BOOL;
+    Deactivate : BOOL; // Command: release the override of this fast fault immediately
 
     {attribute 'pytmc' := '
         pv: ElapsedTime
@@ -49,14 +49,7 @@ STRUCT
         pv: Active
         io: i
      '}
-    Active: BOOL;
-
-    Timer    :   TP;
-    OvrdActLogAck : BOOL;
-    OvrdExpLogAck : BOOL;
-
-    tOvrdActivate : R_TRIG;
-    tOvrdExpiring  : F_TRIG;
+    Active: BOOL; // Status: TRUE while the override holds this fast fault off
 END_STRUCT
 END_TYPE
 ]]></Declaration>

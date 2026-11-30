@@ -1,0 +1,90 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_FFOverride_Test" Id="{8c1a1e2f-6d3c-4f2b-9c7e-5a1b0d4e8f31}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Fast Fault Override unit test
+2026-11-30 Scirix Agent
+
+Exercises FB_FFOverride on its own, touching nothing but its interface struct:
+activating a 10 s override, letting it run, releasing it and confirming that an
+idle (not-in-use) slot never consumes a command. The timer is driven from epoch 0
+so the test needs no wall clock and finishes in a few PLC cycles.
+
+Usage: instantiated in MAIN, run by TcUnit.RUN().
+
+History:
+2026-11-30 Scirix Agent: created with FB_FFOverride.
+*)
+FUNCTION_BLOCK FB_FFOverride_Test EXTENDS TcUnit.FB_TestSuite
+VAR
+    fbOvrd : FB_FFOverride; // Block under test
+    stOvrd : ST_FFOverride; // Its interface struct, the only surface the test touches
+END_VAR]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[TestOverride();]]></ST>
+    </Implementation>
+    <Method Name="TestOverride" Id="{2fa4d7c9-3b51-4a0e-9d6f-71c8b2e5a440}">
+      <Declaration><![CDATA[METHOD TestOverride
+VAR_INPUT
+END_VAR
+VAR_INST
+    nStep : UINT := 0; // Cycle-based step counter, one step per PLC cycle
+END_VAR]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('FB_FFOverride');
+
+CASE nStep OF
+
+0:
+    // Command a 10 s override; epoch 0 puts the whole window inside the timer range.
+    stOvrd.Expiration := 10;
+    stOvrd.Activate := TRUE;
+
+    fbOvrd(i_xRun := TRUE, i_dtNow := TO_DT(0), stOvrd := stOvrd);
+
+    AssertTrue(stOvrd.Active, 'Override did not become active on the Activate command');
+    AssertFalse(stOvrd.Activate, 'Activate command was not cleared once consumed');
+    AssertTrue(stOvrd.StartDT = 0, 'StartDT did not record the activation time');
+    AssertTrue(stOvrd.RemainingTime > 0, 'RemainingTime is not positive while the override runs');
+    AssertTrue(stOvrd.ElapsedTime = 0, 'ElapsedTime is not zero on the activation cycle');
+    AssertTrue(fbOvrd.PopActivationLog(), 'Activation was not flagged for logging');
+    AssertFalse(fbOvrd.PopActivationLog(), 'Activation log flag was not cleared when read');
+    nStep := 1;
+
+1:
+    // No command: the pulse timer must hold the override open.
+    fbOvrd(i_xRun := TRUE, i_dtNow := TO_DT(0), stOvrd := stOvrd);
+
+    AssertTrue(stOvrd.Active, 'Override released itself without a Deactivate command');
+    nStep := 2;
+
+2:
+    // Command the release.
+    stOvrd.Deactivate := TRUE;
+
+    fbOvrd(i_xRun := TRUE, i_dtNow := TO_DT(0), stOvrd := stOvrd);
+
+    AssertFalse(stOvrd.Active, 'Deactivate command did not release the override');
+    AssertFalse(stOvrd.Deactivate, 'Deactivate command was not cleared once consumed');
+    AssertTrue(fbOvrd.PopExpirationLog(), 'Override release was not flagged for logging');
+    AssertFalse(fbOvrd.PopExpirationLog(), 'Release log flag was not cleared when read');
+    nStep := 3;
+
+3:
+    // A slot that is not in use must not consume or clear anything.
+    stOvrd.Activate := TRUE;
+
+    fbOvrd(i_xRun := FALSE, i_dtNow := TO_DT(0), stOvrd := stOvrd);
+
+    AssertTrue(stOvrd.Activate, 'An idle override slot consumed a command');
+    stOvrd.Activate := FALSE;
+    nStep := 4;
+
+4:
+    // Nothing left to do; the test is finished.
+    TEST_FINISHED();
+
+END_CASE]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>
