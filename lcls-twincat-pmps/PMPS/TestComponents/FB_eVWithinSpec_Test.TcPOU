@@ -1,7 +1,25 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_eVWithinSpec_Test" Id="{5e87281d-9fdb-4ef5-acce-a04e585b28ee}" SpecialFunc="None">
-    <Declaration><![CDATA[{attribute 'call_after_init'}
+    <Declaration><![CDATA[(*
+    FB_eVWithinSpec_Test
+
+    Unit tests for F_eVWithinSpec, the photon-energy permit check that guards neVRange
+    in F_SafeBPCompare / the beam parameter arbitration and the photon energy watcher faults.
+
+    All eV points and bitmasks are derived from the configured boundary table
+    (PMPS_GVL.g_areVBoundariesK or g_areVBoundariesL, selected by the K / L compiler
+    define) so the expectations follow the plant configuration instead of hard-coded
+    eV values. Bit n of a permitted range word covers Boundaries[n - 1] .. Boundaries[n]
+    (bit 0 covers 0 .. Boundaries[0]); both ends are inclusive for F_eVWithinSpec, so a
+    value exactly on a boundary is within spec as long as one neighbouring span is permitted.
+    Bit g_cBoundaries is the top span, eg. 5.3 keV .. 7.0 keV for K and 60 keV .. 90 keV for L.
+
+    2026-11-30: eV points and bitmasks derive from the configured table (they were
+                 hard-coded against a stale 300 eV table); negative and above-maximum
+                 cases assert against the actually configured maximum.
+*)
+{attribute 'call_after_init'}
 FUNCTION_BLOCK FB_eVWithinSpec_Test EXTENDS TcUnit.FB_TestSuite
 VAR_INPUT
 END_VAR
@@ -18,31 +36,94 @@ END_VAR
 VAR_INPUT
 END_VAR
 VAR
-
+    {attribute 'displaymode' := 'binary'}
+    nRangeMask    :    DWORD; // Permitted range word permitting the exercised boundary span
+    {attribute 'displaymode' := 'binary'}
+    nNoTopRangeMask    :    DWORD; // Permitted range word permitting every span but the top one
+    rLower    :    REAL; // Lower end of the exercised boundary span
+    rUpper    :    REAL; // Upper end of the exercised boundary span
+    rInside    :    REAL; // Point strictly inside the exercised span
+    rAbove    :    REAL; // Point strictly inside the span above the exercised one
+    rBelow    :    REAL; // Point strictly inside the span below the exercised one
+    // Boundary table F_eVWithinSpec actually evaluates against
+    Boundaries    :    ARRAY [0..PMPS_GVL.g_cBoundaries] OF REAL;
+END_VAR
+VAR CONSTANT
+    // Exercised boundary span; 2 leaves room for the spans below and above it
+    nRangeIndex    :    INT := 2;
 END_VAR]]></Declaration>
       <Implementation>
         <ST><![CDATA[TEST('evWithinRangeChecks');
 
+// Load the boundary table F_eVWithinSpec selects itself: the K / L compiler define
+// picks the configured plant table (K: 100 eV .. 7.0 keV, L: 1.0 keV .. 90 keV).
+{IF defined (L)}
+    Boundaries := PMPS_GVL.g_areVBoundariesL;
+{ELSIF defined (K)}
+    Boundaries := PMPS_GVL.g_areVBoundariesK;
+{END_IF}
+
+// Every expectation below is derived from the table, so refuse to check an empty one.
+AssertTrue(
+    Boundaries[PMPS_GVL.g_cBoundaries] > 0,
+    'eV boundary table is empty, the eV permit checks would be meaningless.');
+
+// Build the mask for one span from its boundary index, then probe it at its ends,
+// inside it, and from inside the spans directly below and above it.
+nRangeMask := SHL(DWORD#1, nRangeIndex);
+rLower := Boundaries[nRangeIndex - 1];
+rUpper := Boundaries[nRangeIndex];
+rInside := rUpper - ((rUpper - rLower) / 2);
+rAbove := Boundaries[nRangeIndex + 1] - ((Boundaries[nRangeIndex + 1] - rUpper) / 2);
+rBelow := rLower - ((rLower - Boundaries[nRangeIndex - 2]) / 2);
+
 //Upper limit equal
 AssertTrue(
-    F_eVWithinSpec(300, 2#0000_0000_0000_0010),
+    F_eVWithinSpec(rUpper, nRangeMask),
     'Upper limit not inclusive');
 //Lower limit equal
 AssertTrue(
-    F_eVWithinSpec(300, 2#0000_0000_0000_0100),
+    F_eVWithinSpec(rLower, nRangeMask),
     'Lower limit not inclusive');
-//Out of range
+//Inside the permitted range
+AssertTrue(
+    F_eVWithinSpec(rInside, nRangeMask),
+    'In range failed, whatever you did, it broke this really bad.');
+//Inside the range above the permitted one
 AssertFalse(
-    F_eVWithinSpec(300.1, 2#0000_0000_0000_0010),
+    F_eVWithinSpec(rAbove, nRangeMask),
     'Out of range failed, whatever you did, it broke this really bad.');
-//Negative eV
+//Inside the range below the permitted one
 AssertFalse(
-    F_eVWithinSpec(-300, 16#FFFF),
+    F_eVWithinSpec(rBelow, nRangeMask),
+    'Out of range failed, whatever you did, it broke this really bad.');
+
+//The configured maximum eV sits in the top span and in no other span:
+//admissible only while that top span itself is permitted.
+AssertTrue(
+    F_eVWithinSpec(
+        Boundaries[PMPS_GVL.g_cBoundaries],
+        SHL(DWORD#1, PMPS_GVL.g_cBoundaries)),
+    'Top eV span is not admissible although its bit is permitted.');
+
+nNoTopRangeMask := NOT SHL(DWORD#1, PMPS_GVL.g_cBoundaries);
+AssertFalse(
+    F_eVWithinSpec(Boundaries[PMPS_GVL.g_cBoundaries], nNoTopRangeMask),
+    'Maximum eV is within spec although only the spans below the top one are permitted.');
+
+TEST_FINISHED();
+
+TEST('evWithinFailsafes');
+
+//Negative eV; every span would be permitted, the sign alone must reject it
+AssertFalse(
+    F_eVWithinSpec(-300, 16#FFFF_FFFF),
     'Working with antimatter? Negative eV should not be acceptable.');
-//Upper unallocated range
+
+//Above the configured maximum eV (7.0 keV for K, 90 keV for L)
 AssertFalse(
-    F_eVWithinSpec(1701, 2#1000_0000_0000_0000),
-    'eV range should not evaluate past 1.7keV');
+    F_eVWithinSpec(Boundaries[PMPS_GVL.g_cBoundaries] + 1, 16#FFFF_FFFF),
+    'eV past the last configured boundary should not be acceptable.');
 
 TEST_FINISHED();]]></ST>
       </Implementation>

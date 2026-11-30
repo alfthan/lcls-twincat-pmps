@@ -4,23 +4,37 @@
     <Declaration><![CDATA[(*
 A. Wallace 2019-8-8
 
-Provides bit range of eV.
+Provides the bit range of the current photon energy: one bit per span of the
+configured boundary table, PMPS_GVL.g_areVBoundariesK or g_areVBoundariesL
+(selected by the K / L compiler define). Photon energy, boundaries and reVHyst
+are all in eV (field EGU eV), not keV.
+
+Bit n covers Boundaries[n - 1] .. Boundaries[n] for n > 0, and 0 .. Boundaries[0]
+for n = 0. A value exactly on Boundaries[n] belongs to span n, the lower of the
+two spans it touches.
+Bit g_cBoundaries is the top span, eg. 5.3 keV .. 7.0 keV for K and 60 keV .. 90 keV for L.
+
+Example with the L table
+(Boundaries[0] = 1.0E3, Boundaries[1] = 1.7E3, Boundaries[2] = 2.1E3, reVHyst = 5 eV)
 
 LastWord = 0 (Result)
-----------------------------------
-reV = 300 = (0000_0000_0000_0010)
-reV = 301 = (0000_0000_0000_0100)
+---------------------------------------------------------------------------
+reV = 1000 eV = (0000_0000_0000_0000_0000_0000_0000_0001) // bit 0
+reV = 2100 eV = (0000_0000_0000_0000_0000_0000_0000_0100) // bit 2
 
-LastWord = 0000_0000_0000_0010 (Result)
-----------------------------------
-reV = 300 + <rHyst = (0000_0000_0000_0110)
-reV = 300 + >rHyst = (0000_0000_0000_0100)
+LastWord = 0000_0000_0000_0000_0000_0000_0000_0100
+(bit 2 active in the previous cycle)
+---------------------------------------------------------------------------
+reV = 2104 eV = (0000_0000_0000_0000_0000_0000_0000_1100) // span 2 kept within reVHyst, span 3 active
+reV = 2110 eV = (0000_0000_0000_0000_0000_0000_0000_1000) // span 2 dropped, only span 3 remains
+
+reV <= 0 or reV > Boundaries[g_cBoundaries] returns the failsafe 16#FFFF_FFFF.
 
 *)
 {attribute 'no_check'}
 FUNCTION F_eVRangeCalculator : DWORD // Bit-range of current photon energy
 VAR_INPUT
-    reV    :    REAL; // Photon energy (keV)
+    reV    :    REAL; // Photon energy (eV)
     LastWord    :    DWORD; // Range word of previous cycle
 END_VAR
 VAR
