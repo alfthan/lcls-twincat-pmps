@@ -17,7 +17,15 @@ VAR
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[stDeviceState.nStateRef := nStateRef;
+      <ST><![CDATA[// conv_e1b24623f1df: Table is a caller-supplied VAR_IN_OUT, so validate it before it
+// is written. An unbound reference would fault the task at A_Add / bOk; report the
+// failure to the caller instead.
+IF NOT __ISVALIDREF(Table) THEN
+    F_SetStateParams := FALSE;
+    RETURN;
+END_IF
+
+stDeviceState.nStateRef := nStateRef;
 stDeviceState.rPosition := rPosition;
 stDeviceState.rTolerance := rTolerance;
 stDeviceState.stReqBeamParam := stBeamParams;

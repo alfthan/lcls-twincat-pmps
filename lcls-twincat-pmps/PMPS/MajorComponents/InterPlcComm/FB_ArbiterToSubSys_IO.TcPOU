@@ -84,6 +84,24 @@ END_VAR
 ]]></Declaration>
     <Implementation>
       <ST><![CDATA[
+// conv_e1b24623f1df: Arbiter and fbFFHWO are caller-supplied VAR_IN_OUT references, so
+// validate them before requesting anything from the arbiter or publishing a fast fault
+// through them. An unbound reference would fault this task. Fail safe instead: withdraw
+// the data-valid flag towards the subsystem and, while the FFO is usable, raise the
+// fast fault so the unarbitrated subsystem cannot be given beam.
+IF NOT __ISVALIDREF(Arbiter) OR NOT __ISVALIDREF(fbFFHWO) THEN
+    o_CurrentBP.xValid := FALSE;
+    IF __ISVALIDREF(fbFFHWO) THEN
+        ffPMPSIO_Disconnect.i_xOK := FALSE;
+        ffPMPSIO_Disconnect(
+            io_fbFFHWO := fbFFHWO,
+            i_xReset := Reset,
+            i_DevName := sName,
+            i_TypeCode:=5);
+    END_IF
+    RETURN;
+END_IF
+
 // Incoming request from subsystem PLC
 RequestedBP := IO_TO_BP(i_RequestedBP);
 

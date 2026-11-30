@@ -11,7 +11,14 @@ VAR
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[MEMCPY(ADR(F_BPWithID), ADR(BP), SIZEOF(BP));
+      <ST><![CDATA[// conv_e1b24623f1df: BP is a caller-supplied reference, so validate it before the
+// MEMCPY dereferences it. An unbound reference would fault the task inside MEMCPY;
+// return the zero-initialised (zero-rate, i.e. safe) parameter set instead.
+IF NOT __ISVALIDREF(BP) THEN
+    RETURN;
+END_IF
+
+MEMCPY(ADR(F_BPWithID), ADR(BP), SIZEOF(BP));
 F_BPWithID.nId := ID;]]></ST>
     </Implementation>
   </POU>

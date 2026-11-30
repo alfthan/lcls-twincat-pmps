@@ -21,7 +21,16 @@ VAR
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[Arbiter.ElevateRequest(THIS^); // Executes arbitration and retrieves ReqBP
+      <ST><![CDATA[// conv_e1b24623f1df: Arbiter is a caller-supplied VAR_IN_OUT, so validate it before the
+// ElevateRequest call. An unbound reference would fault the task; publish the zero-rate
+// (beam off) set instead of holding a stale arbitrated request, and leave the cohort
+// untouched until the arbiter is wired.
+IF NOT __ISVALIDREF(Arbiter) THEN
+    q_ReqBP := PMPS_GVL.cst0RateBeam;
+    RETURN;
+END_IF
+
+Arbiter.ElevateRequest(THIS^); // Executes arbitration and retrieves ReqBP
 
 IF nRequestCohort >= nCohort THEN
     // Update requested BP set

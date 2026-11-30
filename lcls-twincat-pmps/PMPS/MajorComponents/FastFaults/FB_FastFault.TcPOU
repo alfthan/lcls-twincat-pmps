@@ -49,7 +49,14 @@ VAR
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[IF xInit    THEN
+      <ST><![CDATA[// conv_e1b24623f1df: io_fbFFHWO is a caller-supplied VAR_IN_OUT, so validate it before
+// the first Register / IdxCheckIn call. An unbound reference would fault the task;
+// skip registration and the fault update until the FFO is wired.
+IF NOT __ISVALIDREF(io_fbFFHWO) THEN
+    RETURN;
+END_IF
+
+IF xInit    THEN
     FFInfo.sPath := sPath;
     FFInfo.InUse := True;
     FFInfo.TypeCode := i_TypeCode;

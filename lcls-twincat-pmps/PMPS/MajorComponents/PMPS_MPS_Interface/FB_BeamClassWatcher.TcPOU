@@ -64,7 +64,13 @@ VAR
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[IF bInit THEN
+      <ST><![CDATA[// conv_e1b24623f1df: io_fbFFHWO is a caller-supplied VAR_IN_OUT, so validate it before
+// it is forwarded to fbFF. An unbound reference would fault the task inside that block.
+IF NOT __ISVALIDREF(io_fbFFHWO) THEN
+    RETURN;
+END_IF
+
+IF bInit THEN
     fbGetHN(bExecute:=TRUE);
     bInit R= NOT fbGetHN.bBusy;
 END_IF

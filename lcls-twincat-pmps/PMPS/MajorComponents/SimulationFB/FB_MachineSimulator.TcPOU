@@ -28,6 +28,13 @@ END_VAR
 ]]></Declaration>
     <Implementation>
       <ST><![CDATA[
+// conv_e1b24623f1df: iq_stMachineParams is a caller-supplied VAR_IN_OUT, so validate it
+// before the simulated machine state is written. An unbound reference would fault the
+// task on the first field write; skip the simulation instead.
+IF NOT __ISVALIDREF(iq_stMachineParams) THEN
+    RETURN;
+END_IF
+
 //Attenuation
 IF xEnableAtt THEN
     IF i_stAssertedParams.nTran <> nTargetTran THEN

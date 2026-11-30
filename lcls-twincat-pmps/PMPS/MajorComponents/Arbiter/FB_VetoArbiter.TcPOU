@@ -30,6 +30,18 @@ END_VAR
 ]]></Declaration>
     <Implementation>
       <ST><![CDATA[
+// conv_e1b24623f1df: FFO, HigherAuthority and LowerAuthority are all caller-supplied
+// references, so validate them before dereferencing or calling through any of them. An
+// incompletely wired arbiter must not stop the safety task: hold the fast fault (beam
+// off) through the FFO while it is usable, then exit.
+IF NOT __ISVALIDREF(FFO) OR HigherAuthority = 0 OR LowerAuthority = 0 THEN
+    ffKeepItSecretKeepItSafe.i_xOK := FALSE;
+    IF __ISVALIDREF(FFO) THEN
+        ffKeepItSecretKeepItSafe(io_fbFFHWO := FFO);
+    END_IF
+    RETURN;
+END_IF
+
 rtVeto(CLK:=bVeto);
 ftVeto(CLK:=bVeto);
 LowerAuthority.bLowerAuthorityVetoed := bVeto;
@@ -61,6 +73,9 @@ END_VAR
         <ST><![CDATA[
 IF bVeto THEN
     CheckRequest := TRUE;
+ELSIF HigherAuthority = 0 THEN
+    // conv_e1b24623f1df: an unbound higher authority can never confirm the request
+    CheckRequest := FALSE;
 ELSE
     CheckRequest := HigherAuthority.CheckRequest(nReqID);
 END_IF]]></ST>
@@ -78,6 +93,9 @@ END_VAR
         <ST><![CDATA[
 IF bVeto THEN
     RemoveRequest := TRUE;
+ELSIF HigherAuthority = 0 THEN
+    // conv_e1b24623f1df: an unbound higher authority cannot remove the request
+    RemoveRequest := FALSE;
 ELSE
     RemoveRequest := HigherAuthority.RemoveRequest(nReqID);
 END_IF
@@ -96,8 +114,13 @@ END_VAR
       <Implementation>
         <ST><![CDATA[
 IF NOT bVeto THEN
-    // Pass request along to higher authority
-    RequestBP := HigherAuthority.RequestBP(nReqID, stReqBP);
+    IF HigherAuthority = 0 THEN
+        // conv_e1b24623f1df: an unbound higher authority cannot accept the request
+        RequestBP := FALSE;
+    ELSE
+        // Pass request along to higher authority
+        RequestBP := HigherAuthority.RequestBP(nReqID, stReqBP);
+    END_IF
 ELSE
     RequestBP := TRUE;
 END_IF
