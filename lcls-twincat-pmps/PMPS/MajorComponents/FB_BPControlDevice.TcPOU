@@ -10,12 +10,15 @@ PMPS for a line.
 *)
 FUNCTION_BLOCK FB_BPControlDevice
 VAR_INPUT
-        (*  Requested pre-optic attenuation %  *)
+        (*  Requested pre-optic transmission as a normalized fraction:
+            1 = full transmission, 0 = no beam. NOT a percentage - the request is
+            clamped to PMPS_GVL.TRANS_SCALING_FACTOR (HOPR 1 / LOPR 0). *)
         {attribute 'pytmc' := 'pv: ReqBP:Transmission
             io: o
             field: HOPR 1;
             field: LOPR 0;
             field: PREC 2;
+            field: DESC Requested transmission (1=full, 0=none)
         '}
         nTran : REAL := PMPS_GVL.TRANS_SCALING_FACTOR;
         (* Pulse-rate *)

@@ -3,12 +3,15 @@
   <DUT Name="ST_BeamParams" Id="{3dae7c21-9307-42cc-bb38-b1c5674325a1}">
     <Declaration><![CDATA[TYPE ST_BeamParams :
     STRUCT
-        (*  Requested pre-optic attenuation %  *)
+        (*  Requested pre-optic transmission as a normalized fraction:
+            1 = full transmission, 0 = no beam. NOT a percentage - requests are
+            clamped to PMPS_GVL.TRANS_SCALING_FACTOR (HOPR 1 / LOPR 0). *)
         {attribute 'pytmc' := 'pv: Transmission
             io: i
             field: HOPR 1;
             field: LOPR 0;
             field: PREC 2;
+            field: DESC Requested transmission (1=full, 0=none)
         '}
         nTran : REAL := 0;
         (* Pulse-rate *)
