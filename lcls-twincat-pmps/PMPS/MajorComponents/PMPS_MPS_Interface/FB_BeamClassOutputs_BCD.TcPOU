@@ -3,6 +3,23 @@
   <POU Name="FB_BeamClassOutputs_BCD" Id="{dbf80532-276b-48e1-be9a-f6bd5bc2e3ab}" SpecialFunc="None">
     <Declaration><![CDATA[(*
 Sets the beam class assertion lines for a given beam class.
+
+Usage: call once per cycle with the beam parameters whose beam class must be
+asserted on the hardwired q_BC_ASSERTION_LINES outputs. The block drives a 4 bit
+BCD encoding of BP.nBeamClass, so only the documented beam classes 0..15
+(0 = beam off) are meaningful.
+
+Objectives:
+- Assert exactly the requested beam class on the hardwired assertion lines.
+- Never over-permit: a requested beam class outside 0..15 is rejected instead of
+  being silently truncated to its low nibble (e.g. 16#FF would otherwise assert
+  all four lines, i.e. beam class 15). On rejection every line is held FALSE
+  (class 0) and the rejection is reported through xValid and the MPS logger.
+- Mirror the asserted lines in the EPICS readback bitmap.
+
+History:
+- 2025-11-30: Added 0..15 range validation, xValid output and logger report for
+  out-of-range requests (audit finding #1393).
 *)
 {attribute 'no_check'}
 FUNCTION_BLOCK FB_BeamClassOutputs_BCD
@@ -10,6 +27,15 @@ VAR_INPUT
     BP : ST_BeamParams;
 END_VAR
 VAR_OUTPUT
+    // Validity of the requested beam class: TRUE when BP.nBeamClass is inside the
+    // documented 0..15 range, FALSE when the request was rejected and all lines
+    // were held FALSE.
+    {attribute 'pytmc' := '
+        pv: BeamClassValid
+        io: i
+        field: DESC Requested beam class is a documented 0-15 value
+    '}
+    xValid : BOOL;
 END_VAR
 VAR
     nBeamClass   :    BYTE;
@@ -31,15 +57,34 @@ VAR
                               [3] := TIIB[PMPS_Premp]^Channel 3^Output;
                               [4] := TIIB[PMPS_Premp]^Channel 4^Output;'}
     q_BC_ASSERTION_LINES    AT    %Q*    : ARRAY [1..MAX_BEAM_CLASS_LINES] OF    BOOL;
+
+    // Report a rejected request once per transition, not every cycle.
+    fbLog : FB_LogMessage := (
+        eSevr := TcEventSeverity.Warning,
+        eSubsystem := E_Subsystem.MPS);
+    rtBeamClassInvalid : R_TRIG;
 END_VAR
 VAR CONSTANT
     //Limited to total of 4 digital outputs
     MAX_BEAM_CLASS_LINES : BYTE := 4;
+    //Highest documented beam class. The 4 assertion lines encode the 0..15 range
+    //(0 = beam off), so anything above this cannot be asserted faithfully.
+    MAX_BEAM_CLASS : BYTE := 15;
 
 END_VAR
 ]]></Declaration>
     <Implementation>
       <ST><![CDATA[
+//Validate the request against the documented 0..15 beam class range before
+//touching hardware. Only the low nibble of BP.nBeamClass can be asserted, so an
+//unchecked value such as 16#FF would otherwise command beam class 15.
+xValid := BP.nBeamClass <= MAX_BEAM_CLASS;
+
+rtBeamClassInvalid(CLK := NOT xValid);
+IF rtBeamClassInvalid.Q THEN
+    fbLog(sMsg := 'BeamClassOutputs_BCD: requested beam class out of range (0-15), all assertion lines held FALSE');
+END_IF
+
 //Initialize BC lines to zero on every pass
 FOR InitCounter := 1 TO MAX_BEAM_CLASS_LINES DO
     q_BC_ASSERTION_LINES[InitCounter] := FALSE;
@@ -47,10 +92,13 @@ END_FOR
 
 //Set BC lines according to beam class
 // There are 4 digital outputs the BC is going to be a BCD
-q_BC_ASSERTION_LINES[1] := BP.nBeamClass.0;
-q_BC_ASSERTION_LINES[2] := BP.nBeamClass.1;
-q_BC_ASSERTION_LINES[3] := BP.nBeamClass.2;
-q_BC_ASSERTION_LINES[4] := BP.nBeamClass.3;
+//An invalid (out of range) request leaves every line FALSE, i.e. beam class 0.
+IF xValid THEN
+    q_BC_ASSERTION_LINES[1] := BP.nBeamClass.0;
+    q_BC_ASSERTION_LINES[2] := BP.nBeamClass.1;
+    q_BC_ASSERTION_LINES[3] := BP.nBeamClass.2;
+    q_BC_ASSERTION_LINES[4] := BP.nBeamClass.3;
+END_IF
 
 // Readbacks for EPICS
 epicsBitmap.0 := q_BC_ASSERTION_LINES[1];

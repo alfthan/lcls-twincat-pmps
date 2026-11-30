@@ -448,6 +448,9 @@
     <Compile Include="TestComponents\FB_SafeBPCompare_Test.TcPOU">
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="TestComponents\FB_BeamClassOutputs_BCD_Test.TcPOU">
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="TestComponents\FB_SolidAttenuator.TcPOU">
       <SubType>Code</SubType>
       <ExcludeFromBuild>true</ExcludeFromBuild>

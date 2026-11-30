@@ -25,7 +25,6 @@ VAR
     stBeamOff_LessConservative    :    ST_BeamParams;
     stBeam0Rate    :    ST_BeamParams;
     stBeam0BC    :    ST_BeamParams;
-    fb_BeamClassOutputs_BCD:FB_BeamClassOutputs_BCD;
 END_VAR]]></Declaration>
       <Implementation>
         <ST><![CDATA[stBeamOn_MoreConservative  := F_SetBeamParams(

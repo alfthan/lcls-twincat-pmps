@@ -1,0 +1,148 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1" ProductVersion="3.1.4024.0">
+  <POU Name="FB_BeamClassOutputs_BCD_Test" Id="{27b1ec1e-f778-468c-b9fe-89d38086c12c}" SpecialFunc="None">
+    <Declaration><![CDATA[(*
+Unit tests for FB_BeamClassOutputs_BCD.
+
+Covers the documented 0..15 beam class range: an in range request must be
+asserted bit for bit on the hardwired assertion lines and must report xValid,
+while an out of range request must be rejected - all lines held FALSE (beam class
+0) and xValid FALSE - instead of being truncated to its low nibble.
+
+History:
+- 2025-11-30: Created together with the 0..15 range validation (audit finding
+  #1393).
+*)
+{attribute 'call_after_init'}
+FUNCTION_BLOCK FB_BeamClassOutputs_BCD_Test EXTENDS TcUnit.FB_TestSuite
+VAR_INPUT
+END_VAR
+VAR_OUTPUT
+END_VAR
+VAR
+
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[BeamClassLinesFollowRequest();
+OutOfRangeBeamClassIsRejected();]]></ST>
+    </Implementation>
+    <Method Name="BeamClassLinesFollowRequest" Id="{09f72588-e22e-4c0c-b6eb-5c47cb98bd61}">
+      <Declaration><![CDATA[(*
+Checks that every in range beam class is asserted bit for bit.
+*)
+METHOD PRIVATE BeamClassLinesFollowRequest
+VAR_INPUT
+END_VAR
+VAR
+    fbBCO : FB_BeamClassOutputs_BCD;
+END_VAR]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('BeamClass0AssertsNoLines');
+fbBCO.BP.nBeamClass := 0; //Beam off
+fbBCO();
+AssertTrue(fbBCO.xValid,
+    'Beam class 0 was reported as out of range.');
+AssertFalse(fbBCO.q_BC_ASSERTION_LINES[1],
+    'Line 1 asserted for beam class 0.');
+AssertFalse(fbBCO.q_BC_ASSERTION_LINES[2],
+    'Line 2 asserted for beam class 0.');
+AssertFalse(fbBCO.q_BC_ASSERTION_LINES[3],
+    'Line 3 asserted for beam class 0.');
+AssertFalse(fbBCO.q_BC_ASSERTION_LINES[4],
+    'Line 4 asserted for beam class 0.');
+TEST_FINISHED();
+
+TEST('BeamClass9AssertsLines1And4');
+fbBCO.BP.nBeamClass := 9; //2#1001
+fbBCO();
+AssertTrue(fbBCO.xValid,
+    'Beam class 9 was reported as out of range.');
+AssertTrue(fbBCO.q_BC_ASSERTION_LINES[1],
+    'Line 1 (LSB) not asserted for beam class 9.');
+AssertFalse(fbBCO.q_BC_ASSERTION_LINES[2],
+    'Line 2 asserted for beam class 9.');
+AssertFalse(fbBCO.q_BC_ASSERTION_LINES[3],
+    'Line 3 asserted for beam class 9.');
+AssertTrue(fbBCO.q_BC_ASSERTION_LINES[4],
+    'Line 4 (MSB) not asserted for beam class 9.');
+TEST_FINISHED();
+
+TEST('BeamClass15AssertsAllLines');
+fbBCO.BP.nBeamClass := 15; //2#1111, highest documented beam class
+fbBCO();
+AssertTrue(fbBCO.xValid,
+    'Beam class 15 was reported as out of range.');
+AssertTrue(fbBCO.q_BC_ASSERTION_LINES[1],
+    'Line 1 not asserted for beam class 15.');
+AssertTrue(fbBCO.q_BC_ASSERTION_LINES[2],
+    'Line 2 not asserted for beam class 15.');
+AssertTrue(fbBCO.q_BC_ASSERTION_LINES[3],
+    'Line 3 not asserted for beam class 15.');
+AssertTrue(fbBCO.q_BC_ASSERTION_LINES[4],
+    'Line 4 not asserted for beam class 15.');
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="OutOfRangeBeamClassIsRejected" Id="{91949fe9-bd83-43ba-8d3d-4bcb0c6b38ec}">
+      <Declaration><![CDATA[(*
+Checks that an out of range beam class is rejected: all lines FALSE and xValid
+FALSE, never the truncated low nibble of the requested value.
+*)
+METHOD PRIVATE OutOfRangeBeamClassIsRejected
+VAR_INPUT
+END_VAR
+VAR
+    fbBCO : FB_BeamClassOutputs_BCD;
+END_VAR]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('BeamClass16IsRejected');
+fbBCO.BP.nBeamClass := 16; //First value above the documented range
+fbBCO();
+AssertFalse(fbBCO.xValid,
+    'Beam class 16 was reported as valid.');
+AssertFalse(fbBCO.q_BC_ASSERTION_LINES[1],
+    'Line 1 asserted for rejected beam class 16.');
+AssertFalse(fbBCO.q_BC_ASSERTION_LINES[2],
+    'Line 2 asserted for rejected beam class 16.');
+AssertFalse(fbBCO.q_BC_ASSERTION_LINES[3],
+    'Line 3 asserted for rejected beam class 16.');
+AssertFalse(fbBCO.q_BC_ASSERTION_LINES[4],
+    'Line 4 asserted for rejected beam class 16.');
+TEST_FINISHED();
+
+TEST('BeamClass255IsNotTruncatedTo15');
+fbBCO.BP.nBeamClass := 255; //Low nibble would be 15, the most permissive class
+fbBCO();
+AssertFalse(fbBCO.xValid,
+    'Beam class 255 was reported as valid.');
+AssertFalse(fbBCO.q_BC_ASSERTION_LINES[1],
+    'Line 1 asserted for rejected beam class 255.');
+AssertFalse(fbBCO.q_BC_ASSERTION_LINES[2],
+    'Line 2 asserted for rejected beam class 255.');
+AssertFalse(fbBCO.q_BC_ASSERTION_LINES[3],
+    'Line 3 asserted for rejected beam class 255.');
+AssertFalse(fbBCO.q_BC_ASSERTION_LINES[4],
+    'Line 4 asserted for rejected beam class 255 - low nibble was truncated to 15.');
+TEST_FINISHED();
+
+TEST('ValidRequestReassertsLinesAfterRejection');
+fbBCO.BP.nBeamClass := 255;
+fbBCO(); //Rejected
+fbBCO.BP.nBeamClass := 3; //2#0011
+fbBCO();
+AssertTrue(fbBCO.xValid,
+    'Valid beam class 3 was still reported as out of range.');
+AssertTrue(fbBCO.q_BC_ASSERTION_LINES[1],
+    'Line 1 not asserted after recovery to beam class 3.');
+AssertTrue(fbBCO.q_BC_ASSERTION_LINES[2],
+    'Line 2 not asserted after recovery to beam class 3.');
+AssertFalse(fbBCO.q_BC_ASSERTION_LINES[3],
+    'Line 3 asserted for beam class 3.');
+AssertFalse(fbBCO.q_BC_ASSERTION_LINES[4],
+    'Line 4 asserted for beam class 3.');
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>
