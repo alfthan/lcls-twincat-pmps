@@ -79,7 +79,7 @@ END_VAR
       <ST><![CDATA[IF (nBridgeState AND 16#000F) <> E_EcCommState.eEcState_OP THEN
     eLinkStatus := E_BridgeLinkStatus.LocalNotOperational;
 ELSIF bExternalDeviceNotConnected THEN
-    eLinkStatus := E_BridgeLinkStatus.RemoteNotConnected;
+    eLinkStatus := E_BridgeLinkStatus.ExternalDeviceNotConnected;
 ELSIF bTxPdoState THEN
     eLinkStatus := E_BridgeLinkStatus.RemoteNotOperational;
 ELSE
@@ -99,9 +99,9 @@ ELSE
 END_IF
 
 CASE eLinkStatus OF
-    E_BridgeLinkStatus.LocalNotOperational:        eConnectionStatus := E_BridgeStatus.LocalNotOperational;
-    E_BridgeLinkStatus.RemoteNotConnected: eConnectionStatus := E_BridgeStatus.RemoteNotConnected;
-    E_BridgeLinkStatus.RemoteNotOperational:       eConnectionStatus := E_BridgeStatus.RemoteNotOperational;
+    E_BridgeLinkStatus.LocalNotOperational:         eConnectionStatus := E_BridgeStatus.LocalNotOperational;
+    E_BridgeLinkStatus.ExternalDeviceNotConnected:  eConnectionStatus := E_BridgeStatus.ExternalDeviceNotConnected;
+    E_BridgeLinkStatus.RemoteNotOperational:        eConnectionStatus := E_BridgeStatus.RemoteNotOperational;
 ELSE
     CASE eDataStatus OF
         E_DataStatus.WcError: eConnectionStatus := E_BridgeStatus.LinkError;
