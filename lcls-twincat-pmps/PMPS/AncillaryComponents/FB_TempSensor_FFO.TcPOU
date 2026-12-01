@@ -1,7 +1,61 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_TempSensor_FFO" Id="{e7283f0f-d3c0-4044-8021-5daf2e8ba234}" SpecialFunc="None">
-    <Declaration><![CDATA[FUNCTION_BLOCK FB_TempSensor_FFO EXTENDS FB_TempSensor
+    <Declaration><![CDATA[(*
+    FB_TempSensor_FFO - temperature fast fault with trip point, hysteresis and veto.
+
+    Purpose:
+        Turn one temperature sensor reading into a PMPS fast fault. The base block
+        FB_TempSensor scales the raw input into fTemp [degrees C] and derives bConnected
+        from the overrange and error bits; this block compares fTemp against the trip
+        point fFaultThreshold [degrees C] and hands the result to an internal
+        FB_FastFault, which registers with io_fbFFHWO and drops the beam when the
+        temperature reaches the trip point. A disconnected sensor counts as a fault.
+
+    Usage:
+        One instance per temperature sensor, in a PMPS POU that owns the hardware
+        fast-fault output. The raw value and the overrange/error bits are inherited
+        AT %I* inputs of FB_TempSensor and must be linked in that same POU:
+
+            fbTempSensor_FFO(
+                io_fbFFHWO := io_fbFFHWO,
+                fFaultThreshold := fTripPoint,    // degrees C
+                fHysteresis := fReleaseBand,      // percent, 1..100
+                sDevName := 'SXR:...',            // fast-fault device name
+                bVeto := bDeviceOutOfBeam,        // TRUE masks this fault
+                bAutoReset := TRUE);
+
+        fFaultThreshold, fHysteresis and sDevName carry pytmc pragmas, so a caller that
+        exposes the instance to EPICS sets them from the FAULT_SP, FAULT_SP_HYS and
+        device-name PVs rather than hard-coding them.
+
+    Objectives:
+        - Fail safe: bFAULT_OK starts FALSE after a PLC start and is forced FALSE while
+          the sensor is disconnected, so an unconfigured, dead or unplugged sensor holds
+          beam off instead of reporting a healthy temperature.
+        - No chatter: the fault trips at fFaultThreshold and only releases once fTemp has
+          dropped fHysteresis percent below it, while fbLogger's circuit breaker throttles
+          repeated messages, so a sensor parked on the trip point cannot flood the log.
+        - Keep the one site-specific exception (this device is out of the beam) in the
+          bVeto input, so the block itself never has to be bypassed.
+
+    History:
+        2022-05-13  ghalym              Added: trip threshold with hysteresis and a veto input.
+        2022-05-16  ghalym              Fixed the pragma syntax and the bVeto comment; added bAutoReset.
+        2022-11-05  ghalym              Moved from MajorComponents to AncillaryComponents.
+        2024-01-29  ghalym              Reformatted by pre-commit.
+        2026-09-16  Yann Stephen Mandza Removed the XAE product version from the project files.
+        2026-12-01  Scirix agent        Added this header and the per-declaration meaning/units
+                                        comments; comment-only, no functional change
+                                        (audit finding #1359, convention conv_321640e095c0).
+
+    Note:
+        The description text of the internal FFO still reads "temprature"; it is left as
+        is because this change only adds comments. The sPath member of this block is not
+        read by its code - it exists for the PMPS instance-path convention; the internal
+        FFO instance keeps its own copy for the fast-fault registration.
+*)
+FUNCTION_BLOCK FB_TempSensor_FFO EXTENDS FB_TempSensor
 VAR_INPUT
     {attribute 'pytmc' := '
         pv: FAULT_SP
@@ -9,35 +63,52 @@ VAR_INPUT
         field: EGU C
         field: PREC 2
     '}
-    fFaultThreshold : LREAL; //Faults when the threshold is reached. Trigger value.
+    fFaultThreshold : LREAL; // Trip point [degrees C]: trips while fTemp >= this value. No default,
+                             // so an unconfigured block trips for any reading >= 0 degC - always set
+                             // it from FAULT_SP.
     {attribute 'pytmc' := '
         pv: FAULT_SP_HYS
         io: input
         field: EGU %
         field: PREC 2
     '}
-    fHysteresis : LREAL :=1; // percentage determining how far below the trigger value the fault should be released
-    sDevName: STRING;
-    bVeto : BOOL:=FALSE; // This Fault will be will not trip the beam if the bVeto is TRUE
-    bAutoReset : BOOL:=TRUE;
+    fHysteresis : LREAL :=1; // Release band [% of the trip point]: the fault clears once fTemp drops
+                             // below fFaultThreshold - fFaultThreshold*fHysteresis/100 (1 % by default).
+                             // The body clamps the value to 1..100 %, so 100 % releases only at 0 degC.
+    sDevName: STRING; // Device name of this sensor, reported to the fast fault (FFO i_DevName) and shown
+                      // in the fast-fault diagnostics; an empty string reports the device anonymously.
+    bVeto : BOOL:=FALSE; // TRUE masks (vetoes) this device's fast fault, e.g. while the device is out of
+                         // the beam. The trip condition is still evaluated and logged, only the beam-off
+                         // contribution is suppressed. Fail-safe default FALSE.
+    bAutoReset : BOOL:=TRUE; // TRUE: the fast fault clears by itself once fTemp is back below the release
+                             // point. FALSE: the fault latches; this block never drives FFO.i_xReset, so
+                             // it then clears only through the FFO's own reset (EPICS ClearFault).
 END_VAR
 VAR_IN_OUT
-    io_fbFFHWO    :    FB_HardwareFFOutput;
+    io_fbFFHWO    :    FB_HardwareFFOutput; // Hardware fast-fault output the internal FFO registers with;
+                                            // pass the same instance the rest of the PMPS logic uses.
 END_VAR
 VAR_OUTPUT
 END_VAR
 VAR
     {attribute 'instance-path'}
     {attribute 'noinit'}
-    sPath: STRING;
-    bFAULT_OK:BOOL :=FALSE;
+    sPath: STRING; // Compiler-populated AMS instance path of this instance ('instance-path' attribute,
+                   // 'noinit' keeps it across PLC starts); not read by this block's code.
+    bFAULT_OK:BOOL :=FALSE; // Internal sensor health: TRUE while the sensor is connected and fTemp is below
+                            // the release point, forced FALSE while it is disconnected. Feeds FFO.i_xOK
+                            // (together with bVeto) and starts FALSE so a fresh PLC reports no healthy
+                            // temperature before the first evaluation.
+    // Internal fast fault of this device; type code 16#f700 marks a PMPS temperature fault in the
+    // fast-fault display, and i_Desc is the text shown for it.
     FFO    :    FB_FastFault :=(
         i_Desc := 'Fault occurs when the temprature trip point is reached',
-        i_TypeCode := 16#f700);
-    rtRESET	:	R_TRIG;
-    ftFAULT	:	F_TRIG;
-    ftConnected	:	F_TRIG;
-    fbLogger : FB_LogMessage := (eSubsystem:=E_SubSystem.MPS, nMinTimeViolationAcceptable:=10);
+        i_TypeCode := 16#f700); // Registers with io_fbFFHWO on the first call; i_xReset left unconnected.
+    rtRESET	:	R_TRIG; // Rising edge of FFO.i_xOK (trip condition cleared) -> Info log in ACT_Logger.
+    ftFAULT	:	F_TRIG; // Falling edge of FFO.i_xOK (trip condition raised) -> Critical log in ACT_Logger.
+    ftConnected	:	F_TRIG; // Falling edge of bConnected (sensor lost) -> Critical log in ACT_Logger.
+    // MPS log sink of this device, throttled so a persistent fault cannot flood the event log.
+    fbLogger : FB_LogMessage := (eSubsystem:=E_SubSystem.MPS, nMinTimeViolationAcceptable:=10); // Trips after 10 violations; messages from ACT_Logger.
 END_VAR
 ]]></Declaration>
     <Implementation>
