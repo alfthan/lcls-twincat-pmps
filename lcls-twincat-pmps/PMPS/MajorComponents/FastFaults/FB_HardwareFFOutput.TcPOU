@@ -99,7 +99,34 @@ xOK := True;
       </Implementation>
     </Action>
     <Method Name="EvaluateOverrides" Id="{b05563e8-13ae-495e-807c-befe31dea571}">
-      <Declaration><![CDATA[{attribute 'no_check'}
+      <Declaration><![CDATA[(*
+EvaluateOverrides - run the override timers of every registered fast fault.
+
+Call once per PLC cycle, before EvaluateOutput(), from Execute or from ExecuteNoLog.
+
+Contract (full operator workflow: docs/fast-fault-override.md):
+    Expiration and StartDT are UTC UNIX timestamps in whole seconds since 1970-01-01Z;
+    ElapsedTime and RemainingTime are milliseconds.
+    Deactivate: Timer.PT is zeroed and the pulse timer is reset below, so Active drops in
+    this scan and the release is logged.
+    Activate: StartDT is stamped with the current UTC time and, only while that is earlier
+    than Expiration, Expiration is clamped to StartDT + MaxTime (49.7 days, the range of a
+    TIME in ms) and PT is loaded with Expiration - now.
+    A rejected activation (StartDT >= Expiration, for instance a wrong-unit or stale
+    Expiration) is silent: nothing is reloaded, so the pulse runs with the PT the timer
+    already held - zero on a fresh controller, the previous override's length on a fault
+    that has already been overridden.
+    Both pushbuttons are cleared again in the scan they are read, so an EPICS client has to
+    pulse them; an Activate held TRUE is a level, not a request.
+    Only slots with Info.InUse = TRUE (a FB_FastFault has registered) are evaluated.
+    q_xValidSyncTime reports whether the system time is usable for the epoch comparison; it
+    is a VAR_OUTPUT and is not published to EPICS in this revision.
+
+Returns:
+    Always FALSE - the return value is never assigned. Retained for interface compatibility;
+    callers must not use it.
+*)
+{attribute 'no_check'}
 METHOD EvaluateOverrides : BOOL
 VAR_INPUT
 END_VAR
@@ -108,7 +135,7 @@ VAR
     EvalIdx: DINT := 1;
 END_VAR
 VAR CONSTANT
-    MaxTime : DINT:= 4294080;(*49.7 days*)
+    MaxTime : DINT:= 4294080;(*49.7 days - longest override; a TIME holds at most 4294967295 ms*)
 END_VAR
 ]]></Declaration>
       <Implementation>
@@ -128,10 +155,14 @@ FOR EvalIdx := 1 TO FF_ARRAY_UPPER_BOUND DO
         CONTINUE;
     ELSE
         // Veto timer
+        // Deactivate wins over Activate in the same scan; zeroing PT once is enough because the
+        // timer below is then called with IN = FALSE and resets itself
         IF FF.Ovrd.Deactivate THEN
             FF.Ovrd.Timer.PT := T#0s; // Only needs to be set zero for one cycle
         ELSIF FF.Ovrd.Activate THEN
             FF.Ovrd.StartDT:= TO_DINT(TO_DT(SystemTime_TO_DT(fbTime_to_UTC.out)));
+            // Expiration must be strictly in the future. Otherwise nothing is reloaded and nothing
+            // is reported - see the method header for what that does to the running pulse.
             IF (FF.Ovrd.StartDT < FF.Ovrd.Expiration) THEN
                 FF.Ovrd.Expiration:= LIMIT(0,FF.Ovrd.Expiration, FF.Ovrd.StartDT+MaxTime );
                    FF.Ovrd.Timer.PT := TO_DT(FF.Ovrd.Expiration)- SystemTime_TO_DT(fbTime_to_UTC.out);
@@ -149,11 +180,12 @@ FOR EvalIdx := 1 TO FF_ARRAY_UPPER_BOUND DO
         FF.Ovrd.tOvrdExpiring(CLK:=FF.Ovrd.Active);
         FF.Ovrd.OvrdExpLogAck S= FF.Ovrd.tOvrdExpiring.Q;
 
+        // Millisecond readbacks for EPICS (TIME is a millisecond type)
         FF.Ovrd.ElapsedTime := TIME_TO_UDINT(FF.Ovrd.Timer.ET);
 
         FF.Ovrd.RemainingTime := MAX(0, TO_DINT(FF.Ovrd.Timer.PT) - FF.Ovrd.ElapsedTime);
 
-        // Clear pushbuttons
+        // Clear pushbuttons: one scan TRUE is one request, a held value is not remembered
         FF.Ovrd.Activate := FALSE;
         FF.Ovrd.Deactivate := FALSE;
 
