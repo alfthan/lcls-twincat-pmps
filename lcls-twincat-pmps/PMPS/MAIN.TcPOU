@@ -6,7 +6,7 @@ VAR
     fbSetPERanges : PE_Ranges;
 
     fbDiffBPTest    :    FB_DiffBP_Test;
-    fbBPTMTest    :    FB_BPTM_Test;
+    fbBPTMTest    :    FB_BeamParameterTransitionManager_Test;
     fbSafeBPCompareTest    :    FB_SafeBPCompare_Test;
     ////fbevWithinSpecTest    :    FB_evWithinSpec_Test;---
     ////fbPEWTest    :    FB_PhotonEnergyWatcher_Test;---

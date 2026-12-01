@@ -421,7 +421,7 @@
     <Compile Include="TestComponents\FB_AttenuatorSimulator.TcPOU">
       <SubType>Code</SubType>
     </Compile>
-    <Compile Include="TestComponents\FB_BPTM_Test.TcPOU">
+    <Compile Include="UnitTests\Tests\FB_BeamParameterTransitionManager_Test.TcPOU">
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="TestComponents\FB_ArbToSubsys_Test.TcPOU">
@@ -474,6 +474,8 @@
     <Folder Include="AncillaryComponents" />
     <Folder Include="TestComponents" />
     <Folder Include="TestComponents\DUT" />
+    <Folder Include="UnitTests" />
+    <Folder Include="UnitTests\Tests" />
     <Folder Include="VISUs" />
   </ItemGroup>
   <ItemGroup>
@@ -508,7 +510,7 @@
   </ItemGroup>
   <ItemGroup>
     <SubObject Include="FB_BPControlDevice.FB_init" />
-    <SubObject Include="FB_BPTM_Test.InterruptedTransition">
+    <SubObject Include="FB_BeamParameterTransitionManager_Test.InterruptedTransition">
       <ExcludeFromBuild>true</ExcludeFromBuild>
     </SubObject>
     <SubObject Include="FB_evRangeCalculator_Test.BasicFunction" />
