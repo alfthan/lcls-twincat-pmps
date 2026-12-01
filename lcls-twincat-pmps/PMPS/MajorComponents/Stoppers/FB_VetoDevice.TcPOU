@@ -2,6 +2,15 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_VetoDevice" Id="{23cb2824-120c-479d-8abf-179942f9afb5}" SpecialFunc="None">
     <Declaration><![CDATA[// Relays veto device state, updates current BP and sends a message when veto state changes.
+//
+// VetoDevice_IN / VetoDevice_OUT are configured (externally supplied) veto device
+// indices. They are validated against the limits of the aVetoDevices array actually
+// declared in ST_BeamParams before use: an out of range value is rejected (the current
+// beam parameters are left untouched) and reported once through the logger, instead of
+// performing an out of range access.
+//
+// History:
+// 2026-12-01, agent: bounds-check the veto device indices before indexing aVetoDevices.
 FUNCTION_BLOCK FB_VetoDevice
 VAR_INPUT
     i_bIn : BOOL;
@@ -33,6 +42,12 @@ VAR
     ////////////////////////////////
 
     bInit: BOOL := TRUE;
+
+    // Bounds checking of the configured veto device indices
+    nVetoIdxLast : DINT;     // Last valid index of stCurrentBP.aVetoDevices, from the declared array size
+    nVetoInIdx : DINT;       // VetoDevice_IN widened to DINT for the comparison
+    nVetoOutIdx : DINT;      // VetoDevice_OUT widened to DINT for the comparison
+    bVetoIdxFault : BOOL;    // TRUE while an index is out of range; keeps the rejection logged only once
 END_VAR
 ]]></Declaration>
     <Implementation>
@@ -61,8 +76,23 @@ END_IF
 
 // Update current beam parameters
 /////////////////////////////////////
-    stCurrentBP.aVetoDevices[VetoDevice_IN] := i_bIn;
-    stCurrentBP.aVetoDevices[VetoDevice_OUT] := i_bOut;]]></ST>
+    // The limit is derived from the array declared in ST_BeamParams (element count via
+    // SIZEOF) rather than from the GVL cap, which need not match the declaration.
+    nVetoIdxLast := TO_DINT(SIZEOF(stCurrentBP.aVetoDevices) / SIZEOF(stCurrentBP.aVetoDevices[1]));
+    nVetoInIdx := VetoDevice_IN;
+    nVetoOutIdx := VetoDevice_OUT;
+
+    IF (nVetoInIdx >= 1) AND (nVetoInIdx <= nVetoIdxLast)
+        AND (nVetoOutIdx >= 1) AND (nVetoOutIdx <= nVetoIdxLast) THEN
+        stCurrentBP.aVetoDevices[nVetoInIdx] := i_bIn;
+        stCurrentBP.aVetoDevices[nVetoOutIdx] := i_bOut;
+        bVetoIdxFault := FALSE;
+    ELSIF NOT bVetoIdxFault THEN
+        // Fail safe: reject the update and report it once, rather than writing out of range.
+        fbLogMsg(sMsg := CONCAT(VetoDeviceName, ' veto device index out of range, veto state not published'),
+                 eSevr := TcEventSeverity.Warning);
+        bVetoIdxFault := TRUE;
+    END_IF]]></ST>
     </Implementation>
   </POU>
 </TcPlcObject>

@@ -21,7 +21,11 @@ VAR
     xRateOK: BOOL;
     //Internal Beam Class Range OK boolean
     xBCOK : BOOL := FALSE;
-    idx : UINT;
+    // Array index for the attenuator and aperture loops
+    idx : DINT;
+    // Last valid index of the beam parameter arrays, derived from their declared size
+    nAttIdxLast : DINT;
+    nAptIdxLast : DINT;
     xAuxAttOK : BOOL := TRUE;
     xAuxAprtOK : BOOL := TRUE;
 
@@ -37,13 +41,26 @@ xEvOK := (BeamParam1.neVRange AND BeamParam2.neVRange) = BeamParam1.neVRange;
 xRateOK    := (BeamParam1.nRate <= BeamParam2.nRate) OR (PMPS_GVL.stCurrentBeamParameters.nMachineMode =1); //ignore in SC mode
 xBCOK := ((BeamParam1.nBCRange AND BeamParam2.nBCRange) = BeamParam1.nBCRange) OR (PMPS_GVL.stCurrentBeamParameters.nMachineMode =0); //ignore in NC mode;
 
-FOR idx:=1 to PMPS_GVL.AUX_ATTENUATORS DO
+// Loop limits come from the arrays declared in ST_BeamParams (element count via SIZEOF),
+// not from the GVL caps, so a cap/declaration mismatch cannot index out of range.
+nAttIdxLast := TO_DINT(SIZEOF(BeamParam1.astAttenuators) / SIZEOF(BeamParam1.astAttenuators[1]));
+nAptIdxLast := TO_DINT(SIZEOF(BeamParam1.astApertures) / SIZEOF(BeamParam1.astApertures[1]));
+
+// Beamline attenuators: every derived reference is validated before it is dereferenced.
+// If a reference cannot be resolved the comparison fails safe (it cannot claim the request
+// is conservative).
+FOR idx:=1 to nAttIdxLast DO
     Att1 REF= BeamParam1.astAttenuators[idx];
     Att2 REF= BeamParam2.astAttenuators[idx];
+    IF NOT __ISVALIDREF(Att1) OR NOT __ISVALIDREF(Att2) THEN
+        xAuxAttOK := FALSE;
+        EXIT;
+    END_IF
     xAuxAttOK R= ( Att1.nTran > MIN( PMPS_GVL.TRANS_SCALING_FACTOR, ( (Att2.nTran *(PMPS_GVL.TRANS_SCALING_FACTOR+PMPS_PARAM.TRANS_MARGIN))/PMPS_GVL.TRANS_SCALING_FACTOR ) ) );
 END_FOR
 
-FOR idx:=1 to PMPS_GVL.MAX_APERTURES DO
+// Power slits: bounded by the array declaration, not by the GVL cap.
+FOR idx:=1 to nAptIdxLast DO
     xAuxAprtOK R= BeamParam1.astApertures[idx].Height > BeamParam2.astApertures[idx].Height OR
     BeamParam1.astApertures[idx].Width > BeamParam2.astApertures[idx].Width;
 END_FOR

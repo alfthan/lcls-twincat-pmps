@@ -18,7 +18,12 @@ VAR
     xaApt : BOOL := FALSE;
     xBCOK : BOOL := FALSE;
 
-    idx : UINT;
+    // Array index for the comparison loops
+    idx : DINT;
+    // Last valid index of the beam parameter arrays, derived from their declared size
+    nAttIdxLast : DINT;
+    nStopperIdxLast : DINT;
+    nAptIdxLast : DINT;
 
 
 END_VAR
@@ -30,18 +35,24 @@ xRateOK     := BeamParam1.nRate <> BeamParam2.nRate;
 xBCOK	:= BeamParam1.nBCRange <> BeamParam2.nBCRange;// OR BeamParam1.nBeamClass <> BeamParam2.nBeamClass ; //Is this right?
 
 
+// Loop limits come from the arrays declared in ST_BeamParams (element count via SIZEOF),
+// not from the GVL caps, so a cap/declaration mismatch cannot index out of range.
+nAttIdxLast := TO_DINT(SIZEOF(BeamParam1.astAttenuators) / SIZEOF(BeamParam1.astAttenuators[1]));
+nStopperIdxLast := TO_DINT(SIZEOF(BeamParam1.aVetoDevices) / SIZEOF(BeamParam1.aVetoDevices[1]));
+nAptIdxLast := TO_DINT(SIZEOF(BeamParam1.astApertures) / SIZEOF(BeamParam1.astApertures[1]));
+
 //ast Attenuators
-FOR idx:=1 TO PMPS_GVL.AUX_ATTENUATORS DO
+FOR idx:=1 TO nAttIdxLast DO
     xaAtt S= (BeamParam1.astAttenuators[idx].nTran <> BeamParam2.astAttenuators[idx].nTran);
 END_FOR
 
 // Stoppers
-FOR idx:=1 TO PMPS_GVL.MAX_VETO_DEVICES DO
+FOR idx:=1 TO nStopperIdxLast DO
     xaStopper S= (BeamParam1.aVetoDevices[idx] <> BeamParam2.aVetoDevices[idx]);
 END_FOR
 
 // ast Apertures
-FOR idx:=1 TO PMPS_GVL.MAX_APERTURES DO
+FOR idx:=1 TO nAptIdxLast DO
     xaApt S= (BeamParam1.astApertures[idx].Height <> BeamParam2.astApertures[idx].Height) OR
             (BeamParam1.astApertures[idx].Width <> BeamParam2.astApertures[idx].Width);
 END_FOR

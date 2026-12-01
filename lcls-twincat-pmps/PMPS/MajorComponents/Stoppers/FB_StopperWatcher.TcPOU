@@ -2,6 +2,15 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_StopperWatcher" Id="{a8ba1c9e-0ec9-4e64-9a98-24aa43e040d0}" SpecialFunc="None">
     <Declaration><![CDATA[// Relays stopper state and sends a message when stopper state changes.
+//
+// Stopper is a configured (externally supplied) veto device index. It is validated
+// against the limits of the aVetoDevices array actually declared in ST_BeamParams
+// before it is used as an index: an out of range value is rejected (the current beam
+// parameters are left untouched) and reported once through the logger, instead of
+// performing an out of range access.
+//
+// History:
+// 2026-12-01, agent: bounds-check Stopper before indexing aVetoDevices.
 FUNCTION_BLOCK FB_StopperWatcher
 VAR_INPUT
 END_VAR
@@ -31,6 +40,11 @@ VAR
     rtOut : R_TRIG;
 
     bInit: BOOL := TRUE;
+
+    // Bounds checking of the configured stopper index
+    nStopperIdx : DINT;      // Stopper widened to DINT so it can be compared with the array limits
+    nVetoIdxLast : DINT;     // Last valid index of stCurrentBP.aVetoDevices, from the declared array size
+    bStopperIdxFault : BOOL; // TRUE while Stopper is out of range; keeps the rejection logged only once
 END_VAR
 ]]></Declaration>
     <Implementation>
@@ -55,7 +69,21 @@ q_StopperOUT_Relay := i_StopperOutLS;
 q_StopperIN_Relay := i_StopperInLS;
 
 // Update current beam parameters
-stCurrentBP.aVetoDevices[Stopper] := i_StopperInLS;]]></ST>
+// Stopper comes from configuration, so validate it against the array limits before use.
+// The limit is derived from the array declared in ST_BeamParams (element count via
+// SIZEOF) rather than from the GVL cap, which need not match the declaration.
+nVetoIdxLast := TO_DINT(SIZEOF(stCurrentBP.aVetoDevices) / SIZEOF(stCurrentBP.aVetoDevices[1]));
+nStopperIdx := Stopper;
+
+IF (nStopperIdx >= 1) AND (nStopperIdx <= nVetoIdxLast) THEN
+    stCurrentBP.aVetoDevices[nStopperIdx] := i_StopperInLS;
+    bStopperIdxFault := FALSE;
+ELSIF NOT bStopperIdxFault THEN
+    // Fail safe: reject the update and report it once, rather than writing out of range.
+    fbLogMsg(sMsg := CONCAT(StopperName, ' veto device index out of range, stopper state not published'),
+             eSevr := TcEventSeverity.Warning);
+    bStopperIdxFault := TRUE;
+END_IF]]></ST>
     </Implementation>
   </POU>
 </TcPlcObject>
