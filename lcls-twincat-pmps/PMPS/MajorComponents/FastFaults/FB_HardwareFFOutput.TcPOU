@@ -37,6 +37,7 @@ END_VAR
 VAR
     {attribute 'pytmc' := '
         pv: FF
+        io: io
      '}
     astFF : ARRAY[1..FF_ARRAY_UPPER_BOUND] OF ST_FF;
 
