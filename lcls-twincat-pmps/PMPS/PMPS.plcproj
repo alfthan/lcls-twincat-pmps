@@ -354,6 +354,9 @@
     <Compile Include="MajorComponents\InterPlcComm\Sanitization\FB_FallibleRealFromEtherCAT.TcPOU">
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="MajorComponents\InterPlcComm\Sanitization\FB_BeamParamsFromEtherCAT.TcPOU">
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="MajorComponents\I_HigherAuthority.TcIO">
       <SubType>Code</SubType>
     </Compile>
@@ -425,6 +428,9 @@
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="TestComponents\FB_ArbToSubsys_Test.TcPOU">
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="TestComponents\FB_BeamParamsFromEtherCAT_Test.TcPOU">
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="TestComponents\FB_DiffBP_Test.TcPOU">
