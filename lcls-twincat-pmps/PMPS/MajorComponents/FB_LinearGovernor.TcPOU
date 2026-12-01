@@ -50,7 +50,7 @@ VAR
     xTransitionOK: BOOL;
 
     tonMPSOverrideMode    :    TON := (
-        PT := T#5S
+        PT := PMPS_PARAM.MPS_OVERRIDE_QUALIFICATION_TIME
     );
 
     srMPSFault    :    SR;

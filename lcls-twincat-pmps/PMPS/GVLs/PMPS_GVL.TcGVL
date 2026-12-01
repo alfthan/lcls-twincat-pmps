@@ -53,8 +53,22 @@ VAR_GLOBAL CONSTANT
     TRANS_SCALING_FACTOR : REAL := REAL#1.0; // Scaling factor for fixed-point transmission
 
     AUX_ATTENUATORS : UINT := 16; // Maximum # of attenuators in the PMPS
-    MAX_VETO_DEVICES   :   UINT := 16;
-    stAttenuators : ST_PMPS_Attenuator :=(nTran:=1,xAttOK:=1);
+    MAX_VETO_DEVICES   :   UINT := 16; // Maximum # of veto devices (stoppers) in the PMPS
+    MAX_APERTURES : UINT := 4; // Maximum # of power slits in the PMPS
+    stAttenuators : ST_PMPS_Attenuator :=(nTran:=1,xAttOK:=1); // Default attenuator entry: fully transmissive and OK
+
+    // Aperture (power slit) defaults, declared once and reused by every beam parameter set
+    APERTURE_FULL_OPEN_WIDTH  : REAL := 1E3; // Wide-open aperture width (x) [mm]
+    APERTURE_FULL_OPEN_HEIGHT : REAL := 1E3; // Wide-open aperture height (y) [mm]
+    cstFullOpenAperture : ST_PMPS_Aperture := (Width := APERTURE_FULL_OPEN_WIDTH, Height := APERTURE_FULL_OPEN_HEIGHT); // Widest aperture: does not restrict the beam
+
+    // Attenuator status word bit positions; hardware-dependent, must match ST_AttenuatorStatus
+    ATT_STATUS_BIT_AT_TARGET  : USINT := 0; // Bit 0: attenuator is at its target transmission
+    ATT_STATUS_BIT_MOVING     : USINT := 1; // Bit 1: attenuator is moving
+    ATT_STATUS_BIT_LOCAL_MODE : USINT := 2; // Bit 2: attenuator ignores PMPS and follows its local setpoint
+    ATT_STATUS_BIT_PMPS_MODE  : USINT := 3; // Bit 3: attenuator takes setpoints from the PMPS
+    ATT_STATUS_BIT_OK         : USINT := 4; // Bit 4: attenuator reports the status word is OK
+
     {attribute 'pytmc' := '
         pv: @(PREFIX)FullBeamCnst
         io: i
@@ -66,7 +80,7 @@ VAR_GLOBAL CONSTANT
         neVRange :=  2#1111_1111_1111_1111_1111_1111_1111_1111,
         nRate    := UDINT#1000000,
         nBCRange := 2#0111_1111_1111_1111,
-        astApertures := [(Width:=1E3, Height:=1E3), (Width:=1E3, Height:=1E3),(Width:=1E3, Height:=1E3),(Width:=1E3, Height:=1E3)],
+        astApertures := [PMPS_GVL.MAX_APERTURES(cstFullOpenAperture)],
         astAttenuators :=  [PMPS_GVL.AUX_ATTENUATORS(stAttenuators)]
 
     );
@@ -81,7 +95,7 @@ VAR_GLOBAL CONSTANT
         neVRange :=  2#1111_1111_1111_1111_1111_1111_1111_1111,
         nRate    := 0,
         nBCRange := 2#0000_0000_0000_0000,
-        astApertures := [(Width:=1E3, Height:=1E3), (Width:=1E3, Height:=1E3),(Width:=1E3, Height:=1E3),(Width:=1E3, Height:=1E3)],
+        astApertures := [PMPS_GVL.MAX_APERTURES(cstFullOpenAperture)],
         astAttenuators :=  [PMPS_GVL.AUX_ATTENUATORS(stAttenuators)]
     );
    (*  {attribute 'pytmc' := '
@@ -99,7 +113,6 @@ VAR_GLOBAL CONSTANT
     cnMaxStateArrayLen : INT := 20;
 
 
-    MAX_APERTURES : UINT := 4; // Maximum # of power slits in the PMPS
     {warning disable C0228}
     DUMMY_AUX_ATT_ARRAY : ARRAY [1..PMPS_GVL.AUX_ATTENUATORS] OF ST_PMPS_Attenuator;
     {warning restore C0228}

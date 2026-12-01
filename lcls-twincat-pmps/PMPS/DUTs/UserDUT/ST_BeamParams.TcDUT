@@ -54,7 +54,7 @@
         (* Apertures *)
         {attribute 'pytmc' := 'pv: Apt
         io: i'}
-        astApertures : ARRAY [1..PMPS_GVL.MAX_APERTURES] OF ST_PMPS_Aperture := [(Width:=1E3, Height:=1E3), (Width:=1E3, Height:=1E3),(Width:=1E3, Height:=1E3),(Width:=1E3, Height:=1E3)];
+        astApertures : ARRAY [1..PMPS_GVL.MAX_APERTURES] OF ST_PMPS_Aperture := [PMPS_GVL.MAX_APERTURES(PMPS_GVL.cstFullOpenAperture)];
 
         // Toggle for watchdog
         xValidToggle : BOOL;

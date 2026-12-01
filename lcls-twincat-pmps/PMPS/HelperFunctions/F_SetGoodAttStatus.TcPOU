@@ -10,9 +10,10 @@ VAR
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[xStatus.0 := 1;
-xStatus.3 := 1;
-xStatus.4 := 1;]]></ST>
+      <ST><![CDATA[// Set the bits that make up a healthy attenuator status: at-target, PMPS mode and OK
+xStatus := xStatus OR SHL(1, PMPS_GVL.ATT_STATUS_BIT_AT_TARGET);
+xStatus := xStatus OR SHL(1, PMPS_GVL.ATT_STATUS_BIT_PMPS_MODE);
+xStatus := xStatus OR SHL(1, PMPS_GVL.ATT_STATUS_BIT_OK);]]></ST>
     </Implementation>
   </POU>
 </TcPlcObject>

@@ -5,6 +5,9 @@
 VAR_GLOBAL CONSTANT
     MAX_FAST_FAULTS	:	UINT := 50; // Max fast faults for an FFO
     MAX_ASSERTIONS    :    UDINT := 20; //Maximum number of BP requests in the arbiter
+    HASH_TABLE_CAPACITY_MULTIPLIER : UDINT := 3; // Over-allocation factor applied to MAX_ASSERTIONS for the assertion pool hash table
+    MAX_HASH_TABLE_ENTRIES : UDINT := MAX_ASSERTIONS * HASH_TABLE_CAPACITY_MULTIPLIER; // Maximum assertion pool hash table entries; bounds both the dataPool and entries arrays
+    MPS_OVERRIDE_QUALIFICATION_TIME : TIME := T#5S; // Time an MPS override request must be held continuously before the motion limits are released
     TRANS_MARGIN : REAL := REAL#0.20; // Allowed % margin above requested transmission level in SafeBPCompare (0.2000 = 20deci% default). Note: change this value if scaling factor changes.
 END_VAR]]></Declaration>
   </GVL>
