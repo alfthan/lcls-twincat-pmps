@@ -28,14 +28,66 @@ If a subsystem has any new or changed preemptive requests you should see the coh
 If the cohort number is incrementing out of control, it usually means the subsysetm has some preemptive
 request loop (two arbiters elevating to each other), or there is a RequestAdd, RequestRemove loop.
 
+Bridge health (bBridgeOk, bBridgeConfirmedBad, eLinkStatus, eDataStatus,
+eConnectionStatus) is derived by FB_BridgeDiagnostics, the same direction-agnostic block
+FB_SubSysToArbiter_IO uses, so both ends of the EL669x bridge trip on the same evidence.
+The previous local check, NOT i_WcState AND NOT i_TxPDOState, could not see a local
+terminal stuck in PREOP/INIT (TxPDO_state stays 0 there) or a far-side task that stopped
+updating while the SYNC-input bits stayed clean.
+
+The five diagnostic inputs are AT %I* and are linked per instance in the IO configuration
+(no TcLinkTo here: the bridge box name differs between arbiter PLCs):
+    nBridgeState                <- InfoData^State
+    bExternalDeviceNotConnected <- SYNC Inputs^External device not connected
+    bWcState                    <- WcState^WcState
+    bTxPdoState                 <- SYNC Inputs^TxPDO state
+    bTxPdoToggle                <- SYNC Inputs^TxPDO toggle
+fbDiag needs no FB_Init wiring - every input is a value type passed as a call argument.
+
+2026-12-01, ported bridge health onto FB_BridgeDiagnostics (audit iteration)
+
 *)
 FUNCTION_BLOCK FB_ArbiterToSubSys_IO
 VAR_INPUT
     RequestingSystemID	:	DWORD := PMPS_GVL.EXCLUDED_ASSERTION_ID; // System ID for making requests to the supreme arbiter
     sName : STRING := 'ArbiterToSubSys';
-    Reset : BOOL;
+    Reset : BOOL; // Fast fault reset
+    // max time the TxPDO toggle may stay unchanged before inbound data is called stale
+    tStaleTimeout : TIME := T#5S;
+    // hold length after a RequestedBP.xValid falling edge before trusting health again, in task cycles
+    nDebounceCycles : UDINT := 100;
 END_VAR
 VAR_OUTPUT
+    // bridge up and inbound data valid, held FALSE through the post-xValid-drop debounce; gate consumers on this
+    {attribute 'pytmc' := '
+        pv: BridgeOk
+        io: i
+    '}
+    bBridgeOk : BOOL;
+    // raw bad verdict with no debounce hold; use to trip faults
+    {attribute 'pytmc' := '
+        pv: BridgeConfirmedBad
+        io: i
+    '}
+    bBridgeConfirmedBad : BOOL;
+    // bridge establishment state
+    {attribute 'pytmc' := '
+        pv: LinkStatus
+        io: i
+    '}
+    eLinkStatus : E_BridgeLinkStatus;
+    // inbound PDO data quality
+    {attribute 'pytmc' := '
+        pv: DataStatus
+        io: i
+    '}
+    eDataStatus : E_DataStatus;
+    // combined verdict, LinkStatus gates DataStatus
+    {attribute 'pytmc' := '
+        pv: ConnectionStatus
+        io: i
+    '}
+    eConnectionStatus : E_BridgeStatus;
 END_VAR
 VAR_IN_OUT
     Arbiter	: FB_Arbiter;
@@ -51,26 +103,32 @@ VAR
 
     o_CurrentBP AT %Q* : ST_BeamParams_IO; // Current BP set
 
-    // EL6692 Diagnostics
-    i_Connected AT %I* : BOOL; // SYNC Inputs^External device not connected !!! Doesn't really work.
+    // EL6692/EL6695 bridge diagnostics. Same SYNC-input set that FB_SubSysToArbiter_IO feeds
+    // FB_BridgeDiagnostics. The BOOLs default to the error state so an unlinked input holds the
+    // fast fault on instead of silently reporting a healthy bridge.
+    nBridgeState AT %I* : WORD; // InfoData^State, low nibble is the EtherCAT state
+    bExternalDeviceNotConnected AT %I* : BOOL; // SYNC Inputs^External device not connected
     {attribute 'pytmc' := 'pv: WcState
         io: i
         field: DESC Working counter state.
         field: ZNAM OK
         field: ONAM Error'}
-    i_WcState AT %I* : BOOL := TRUE; // WcState^WcState
+    bWcState AT %I* : BOOL := TRUE; // WcState^WcState
     {attribute 'pytmc' := 'pv: TxPDO_state
         io: i
         field: DESC PDO Transmission is OK
         field: ZNAM OK
         field: ONAM Error'}
-    i_TxPDOState AT %I* : BOOL := TRUE; // SYNC Inputs^TxPDO state
+    bTxPdoState AT %I* : BOOL := TRUE; // SYNC Inputs^TxPDO state
     {attribute 'pytmc' := 'pv: TxPDO_toggle
         io: i
         field: DESC PDO Transmission is OK
         field: ZNAM OK
         field: ONAM Error'}
-    i_TxPDOToggle AT %I* : BOOL; // TxPDO toggle
+    bTxPdoToggle AT %I* : BOOL; // SYNC Inputs^TxPDO toggle
+
+    // Link/data health derivation, shared with FB_SubSysToArbiter_IO
+    fbDiag : FB_BridgeDiagnostics;
 
     // Fast faults
     ffPMPSIO_Disconnect : FB_FastFault := (i_Desc:='Issue w/ arbiter interface to subsystem, verify subsystem is OK, or ethercat connection.'); // Fast fault for ethercat issues
@@ -120,10 +178,29 @@ o_CurrentBP.xValid := TRUE; // This is set and held true here every cycle to pro
 //////////////////////////////////////
 // Verifying the ethercat interface health
 /////////////////////////////////////
-// Both of these values should be 0 for a fully valid exchange
-ffPMPSIO_Disconnect.i_xOK := NOT i_WcState AND NOT i_TxPDOState;
+// Routed through fbDiag rather than NOT i_WcState AND NOT i_TxPDOState: TxPDO_state stays 0
+// (no error) while the local terminal is in PREOP and simply isn't exchanging PDOs, and the
+// SYNC-input bits alone cannot see a far-side task that stopped updating the payload.
+// Kept ahead of ffPMPSIO_Disconnect so the fast fault acts on this cycle's verdict.
+fbDiag(
+    sName := sName,
+    nBridgeState := nBridgeState,
+    bExternalDeviceNotConnected := bExternalDeviceNotConnected,
+    bTxPdoState := bTxPdoState,
+    bTxPdoToggle := bTxPdoToggle,
+    bWcState := bWcState,
+    i_xPayloadValid := i_RequestedBP.xValid,
+    tStaleTimeout := tStaleTimeout,
+    nDebounceCycles := nDebounceCycles);
+
+bBridgeOk := fbDiag.bBridgeOk;
+bBridgeConfirmedBad := fbDiag.bBridgeConfirmedBad;
+eLinkStatus := fbDiag.eLinkStatus;
+eDataStatus := fbDiag.eDataStatus;
+eConnectionStatus := fbDiag.eConnectionStatus;
 
 ffPMPSIO_Disconnect(
+    i_xOK := NOT bBridgeConfirmedBad,
     io_fbFFHWO := fbFFHWO,
     i_xReset := Reset,
     i_DevName := sName,

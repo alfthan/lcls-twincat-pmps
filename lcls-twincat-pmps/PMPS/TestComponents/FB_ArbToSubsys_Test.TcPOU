@@ -11,7 +11,8 @@ VAR
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[BasicFunction();]]></ST>
+      <ST><![CDATA[BasicFunction();
+BridgeDiagnostics();]]></ST>
     </Implementation>
     <Method Name="BasicFunction" Id="{3c4c05f2-7e24-41a0-b488-1e2c73951edf}">
       <Declaration><![CDATA[{attribute 'no_check'}
@@ -106,6 +107,157 @@ TEST('Request has become active');
     AssertTrue(fbBPR.q_ReqBP.nTran = stBPRIO.nTran, 'BPR and requested BP should match');
 TEST_FINISHED_NAMED('Request has become active');
 
+]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="BridgeDiagnostics" Id="{f79ee6ac-a097-4320-9de8-cc0c6dc0eaf5}">
+      <Declaration><![CDATA[
+{attribute 'no_check'}
+METHOD BridgeDiagnostics
+VAR_INPUT
+END_VAR
+VAR_INST
+    fbArbiter : FB_Arbiter(1);
+    fbArbiterStale : FB_Arbiter(1);
+
+    // default 5 s stale timeout, so the toggle-staleness timer cannot expire inside this test
+    fbArbToSubSys : FB_ArbiterToSubSys_IO := (RequestingSystemID := 42);
+    // zero stale timeout, so a stalled toggle is flagged stale within this test
+    fbArbToSubSysStale : FB_ArbiterToSubSys_IO := (RequestingSystemID := 42, tStaleTimeout := T#0S);
+
+    FFO : FB_HardwareFFOutput; // Fast fault output of the bridge under test
+    FFOStale : FB_HardwareFFOutput; // Fast fault output of the staleness case
+
+    pBridgeState  : POINTER TO WORD;
+    pExtNotConn   : POINTER TO BOOL;
+    pWcState      : POINTER TO BOOL;
+    pTxPdoState   : POINTER TO BOOL;
+    pTxPdoToggle  : POINTER TO BOOL;
+    pPayloadValid : POINTER TO BOOL;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[
+// The bridge diagnostic inputs are AT %I* and are linked from the EL669x SYNC inputs on a
+// real PLC, so they are driven through pointers here, the same way the BP payload is
+// transferred between the two simulated PLCs.
+pBridgeState  := ADR(fbArbToSubSys.nBridgeState);
+pExtNotConn   := ADR(fbArbToSubSys.bExternalDeviceNotConnected);
+pWcState      := ADR(fbArbToSubSys.bWcState);
+pTxPdoState   := ADR(fbArbToSubSys.bTxPdoState);
+pTxPdoToggle  := ADR(fbArbToSubSys.bTxPdoToggle);
+pPayloadValid := ADR(fbArbToSubSys.i_RequestedBP.xValid);
+
+// Healthy bridge: both ends OP, clean working counter, fresh toggle, valid payload
+pBridgeState^  := TO_WORD(E_EcCommState.eEcState_OP);
+pExtNotConn^   := FALSE;
+pWcState^      := FALSE;
+pTxPdoState^   := FALSE;
+pTxPdoToggle^  := FALSE;
+pPayloadValid^ := TRUE;
+
+// Prime the FFO so a permitted beam is observable while the bridge is healthy
+FFO.i_xReset := TRUE;
+fbArbToSubSys(Arbiter := fbArbiter, fbFFHWO := FFO, Reset := TRUE);
+FFO.EvaluateOutput();
+FFO.i_xReset := FALSE;
+
+TEST('Healthy bridge');
+    AssertTrue(fbArbToSubSys.bBridgeOk, 'Bridge should report OK on clean diagnostics');
+    AssertFalse(fbArbToSubSys.bBridgeConfirmedBad, 'Bridge should not be confirmed bad on clean diagnostics');
+    AssertTrue(fbArbToSubSys.eLinkStatus = E_BridgeLinkStatus.Connected, 'Link should be Connected');
+    AssertTrue(fbArbToSubSys.eDataStatus = E_DataStatus.Ok, 'Data should be Ok');
+    AssertTrue(fbArbToSubSys.eConnectionStatus = E_BridgeStatus.Connected, 'Connection should be Connected');
+    AssertTrue(fbArbToSubSys.ffPMPSIO_Disconnect.i_xOK, 'Fast fault should be OK on a healthy bridge');
+    AssertTrue(FFO.q_xFastFaultOut, 'Fast fault output should stay on for a healthy bridge');
+TEST_FINISHED();
+
+// Local terminal in PREOP. TxPDO_state still reads 0 here, so the retired
+// NOT i_WcState AND NOT i_TxPDOState condition saw a healthy interface in this case.
+pBridgeState^ := TO_WORD(E_EcCommState.eEcState_PREOP);
+fbArbToSubSys(Arbiter := fbArbiter, fbFFHWO := FFO);
+FFO.EvaluateOutput();
+
+TEST('Local terminal not OP');
+    AssertTrue(fbArbToSubSys.eLinkStatus = E_BridgeLinkStatus.LocalNotOperational, 'Link should be LocalNotOperational');
+    AssertTrue(fbArbToSubSys.bBridgeConfirmedBad, 'Bridge should be confirmed bad while the local terminal is not OP');
+    AssertFalse(fbArbToSubSys.bBridgeOk, 'BridgeOk should drop with the confirmed-bad verdict');
+    AssertFalse(fbArbToSubSys.ffPMPSIO_Disconnect.i_xOK, 'Fast fault should be driven from NOT bBridgeConfirmedBad');
+    AssertFalse(FFO.q_xFastFaultOut, 'Fast fault output should trip on a confirmed bad bridge');
+TEST_FINISHED();
+
+// Local terminal back in OP, far side reporting a TxPDO error
+pBridgeState^ := TO_WORD(E_EcCommState.eEcState_OP);
+pTxPdoState^  := TRUE;
+fbArbToSubSys(Arbiter := fbArbiter, fbFFHWO := FFO);
+
+TEST('Far side not operational');
+    AssertTrue(fbArbToSubSys.eLinkStatus = E_BridgeLinkStatus.RemoteNotOperational, 'Link should be RemoteNotOperational');
+    AssertTrue(fbArbToSubSys.eConnectionStatus = E_BridgeStatus.RemoteNotOperational, 'Connection should be RemoteNotOperational');
+    AssertTrue(fbArbToSubSys.bBridgeConfirmedBad, 'Bridge should be confirmed bad');
+TEST_FINISHED();
+
+// Far side absent from the bridge
+pTxPdoState^  := FALSE;
+pExtNotConn^  := TRUE;
+fbArbToSubSys(Arbiter := fbArbiter, fbFFHWO := FFO);
+
+TEST('Far side absent');
+    AssertTrue(fbArbToSubSys.eLinkStatus = E_BridgeLinkStatus.RemoteNotConnected, 'Link should be RemoteNotConnected');
+    AssertTrue(fbArbToSubSys.eConnectionStatus = E_BridgeStatus.RemoteNotConnected, 'Connection should be RemoteNotConnected');
+    AssertTrue(fbArbToSubSys.bBridgeConfirmedBad, 'Bridge should be confirmed bad');
+TEST_FINISHED();
+
+// Working counter error on a link that is otherwise up
+pExtNotConn^ := FALSE;
+pWcState^    := TRUE;
+fbArbToSubSys(Arbiter := fbArbiter, fbFFHWO := FFO);
+
+TEST('Working counter error');
+    AssertTrue(fbArbToSubSys.eDataStatus = E_DataStatus.WcError, 'Data should be WcError');
+    AssertTrue(fbArbToSubSys.eConnectionStatus = E_BridgeStatus.LinkError, 'Connection should be LinkError');
+    AssertTrue(fbArbToSubSys.bBridgeConfirmedBad, 'Bridge should be confirmed bad');
+TEST_FINISHED();
+
+// Inbound payload gone invalid on an otherwise clean link: bBridgeOk drops the same
+// cycle and is held low through the debounce window, while bBridgeConfirmedBad
+// deliberately waits for the independent SYNC-input diagnostics to corroborate.
+pWcState^      := FALSE;
+pPayloadValid^ := FALSE;
+fbArbToSubSys(Arbiter := fbArbiter, fbFFHWO := FFO);
+
+TEST('Inbound payload invalid, diagnostics clean');
+    AssertFalse(fbArbToSubSys.bBridgeOk, 'BridgeOk should drop the cycle the inbound payload goes invalid');
+    AssertFalse(fbArbToSubSys.bBridgeConfirmedBad, 'ConfirmedBad should wait for the SYNC-input diagnostics');
+    AssertTrue(fbArbToSubSys.ffPMPSIO_Disconnect.i_xOK, 'Fast fault should stay OK until the diagnostics confirm');
+TEST_FINISHED();
+
+// Toggle staleness: a far-side task that stops updating leaves the SYNC-input bits
+// clean, so only the stalled TxPDO toggle shows it. This instance runs with a zero
+// stale timeout, so the stall is flagged inside this test.
+pBridgeState  := ADR(fbArbToSubSysStale.nBridgeState);
+pExtNotConn   := ADR(fbArbToSubSysStale.bExternalDeviceNotConnected);
+pWcState      := ADR(fbArbToSubSysStale.bWcState);
+pTxPdoState   := ADR(fbArbToSubSysStale.bTxPdoState);
+pTxPdoToggle  := ADR(fbArbToSubSysStale.bTxPdoToggle);
+pPayloadValid := ADR(fbArbToSubSysStale.i_RequestedBP.xValid);
+
+pBridgeState^  := TO_WORD(E_EcCommState.eEcState_OP);
+pExtNotConn^   := FALSE;
+pWcState^      := FALSE;
+pTxPdoState^   := FALSE;
+pTxPdoToggle^  := FALSE; // held constant, nothing new arriving from the far side
+pPayloadValid^ := TRUE;  // the far side latched its last good value
+
+fbArbToSubSysStale(Arbiter := fbArbiterStale, fbFFHWO := FFOStale);
+fbArbToSubSysStale(Arbiter := fbArbiterStale, fbFFHWO := FFOStale);
+fbArbToSubSysStale(Arbiter := fbArbiterStale, fbFFHWO := FFOStale);
+
+TEST('Stalled TxPDO toggle');
+    AssertTrue(fbArbToSubSysStale.eDataStatus = E_DataStatus.Stale, 'Data should be Stale');
+    AssertTrue(fbArbToSubSysStale.eConnectionStatus = E_BridgeStatus.DataStale, 'Connection should be DataStale');
+    AssertTrue(fbArbToSubSysStale.bBridgeConfirmedBad, 'Bridge should be confirmed bad on a stalled toggle');
+TEST_FINISHED();
 ]]></ST>
       </Implementation>
     </Method>
