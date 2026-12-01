@@ -1,42 +1,106 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <DUT Name="ST_FF" Id="{094c3b6d-2520-434c-a3ca-cb69d8e069ce}">
-    <Declaration><![CDATA[TYPE ST_FF :
+    <Declaration><![CDATA[(*
+    ST_FF - state of one registered fast fault in the PMPS fast-fault output.
+
+    PURPOSE
+        Carries everything FB_HardwareFFOutput needs to track a single fast
+        fault, i.e. one element of its astFF array: the fixed identity of the
+        fault (Info), its operator override (Ovrd), the fast-fault condition
+        reported by the contributing block (OK), the latched fault state
+        (bsFF) and the edge detectors and flags that log, count and clear a
+        fault (rtReset, ftCountFault, FaultAck, ClearAck, BeamPermitted).
+
+    USAGE
+        Do not instantiate ST_FF outside FB_HardwareFFOutput. A FB_FastFault
+        registers itself through FB_HardwareFFOutput.Register, which fills in
+        Info and returns an array index, and then reports its i_xOK and
+        i_xReset every cycle through FB_HardwareFFOutput.IdxCheckIn. That
+        method copies the astFF element into a local ST_FF, evaluates it and
+        copies it back, so every member except Info, Ovrd and Reset is owned
+        by FB_HardwareFFOutput (IdxCheckIn writes the fault logic,
+        ExecuteLogging consumes FaultAck and ClearAck) and must not be
+        written anywhere else.
+        EPICS reaches only the members carrying a 'pytmc' attribute: the
+        Info.* and Ovrd.* sub-trees, OK and BeamPermitted (read-only, io: i)
+        and Reset (pushbutton, io: o).
+
+    OBJECTIVES
+        - Keep the whole state of one fast fault in a single structure, so an
+          astFF element can be copied out, evaluated and stored back without
+          hidden state in FB_HardwareFFOutput.
+        - Keep the immutable description (Info) and the operator override
+          (Ovrd) apart from the cycle-by-cycle fault logic (OK, bsFF,
+          rtReset, ftCountFault).
+        - Latch a fault until an explicit reset or Info.AutoReset, and hand
+          the fault and clear events to the logger through FaultAck and
+          ClearAck so each transition is logged exactly once.
+        - Expose the fault condition and the beam-permit decision to EPICS
+          without letting EPICS write the latched fault state.
+
+    HISTORY
+        2019-11-01 / Alex Wallace
+            Created in the fast-fault revamp (commits 1d796d3, ef76713).
+        2020-04-28 / Alex Wallace
+            Veto refactored into override (commit ce7defb); the override
+            sub-structure became Ovrd : ST_FFOverride.
+        2020-07-01 / Alex Wallace
+            Veto made a per-fault property through Info.Vetoable, so single
+            fast faults can be exempt from the FFO veto (commit 3925f3f).
+        2024-01-29 / ghalym
+            Reformatted by pre-commit, no semantic change (commit 1335761).
+        2026-12-01 / Scirix Agent
+            Added this header and the per-member comments for task #834
+            (conv_321640e095c0): the declaration opened straight on TYPE and
+            the internal members carried no description.
+*)
+TYPE ST_FF :
 STRUCT
+    // Identity and configuration of this fast fault: path, description,
+    // device name, type code, the InUse/AutoReset/Vetoable flags and the
+    // pre-formatted InfoString used by the logger. Written once by Register
+    // and read-only afterwards. EPICS reads it through the Info.* sub-PVs.
     {attribute 'pytmc' := '
         pv: Info
      '}
-    Info : ST_FFInfo;
+    Info : ST_FFInfo; // Fault identity/config, set once at registration
 
+    // Operator override of this fault: requested Duration, Expiration and
+    // StartDT as unix seconds and ElapsedTime/RemainingTime as seconds (all
+    // DINT so EPICS sees integers), the Activate/Deactivate requests, the
+    // Active flag, the override TP timer, the activate/expire edge detectors
+    // and the two log-acknowledge flags. Cleared automatically when the
+    // override expires. Sub-PVs: Ovrd.*.
     {attribute 'pytmc' := '
         pv: Ovrd
      '}
-    Ovrd : ST_FFOverride;
+    Ovrd : ST_FFOverride; // Override request, state and timing of this fault
 
     {attribute 'pytmc' := '
         pv: OK
         io: i
      '}
-    OK   :   BOOL; // Fault logic state
+    OK   :   BOOL; // Latest fast-fault condition from the contributing FB_FastFault: TRUE = healthy, FALSE = faulted. Unitless, not latched (see bsFF)
 
-    FaultAck : BOOL; // Set when faulted, reset by logger.
-    ClearAck : BOOL;
+    FaultAck : BOOL; // Set when this fault stops permitting beam (fault onset), cleared by ExecuteLogging after the "Fault, beam off" event is written. Unitless
+    ClearAck : BOOL; // Set when this fault permits beam again (fault cleared), cleared by ExecuteLogging after the "Fault cleared" event is written. Unitless
 
     {attribute 'pytmc' := '
         pv: BeamPermitted
         io: i
      '}
-    BeamPermitted   :   BOOL; // Result of reset, veto, and fault logic, true beam off boolean
+    BeamPermitted   :   BOOL; // Result of the fault, override and veto logic for this fault: TRUE = this fault is not holding beam off. Unitless; kept to detect the fault and clear edges
 
     {attribute 'pytmc' := '
         pv: Reset
         io: o
      '}
-    Reset   :   BOOL;
+    Reset   :   BOOL; // Operator reset request for this fault, TRUE for one scan. Unitless; ORed with the PLC reset, consumed by rtReset and cleared at the end of the cycle
 
-    bsFF    :    RS;
-    rtReset    :    R_TRIG;
-    ftCountFault : F_TRIG;
+    bsFF    :    RS; // Latched fault state: Q1 TRUE = no latched fault, FALSE = fault latched. SET by a reset edge or Info.AutoReset, RESET1 (dominant) by NOT OK. Unitless
+    rtReset    :    R_TRIG; // Rising-edge detector on the reset request (EPICS Reset OR PLC reset); Q is TRUE only on the cycle the reset is requested. Unitless
+    ftCountFault : F_TRIG; // Falling-edge detector on bsFF.Q1, i.e. on a fault onset; Q is TRUE for one cycle and increments PMPS_GVL.AccumulatedFF. Unitless
 
 END_STRUCT
 END_TYPE
