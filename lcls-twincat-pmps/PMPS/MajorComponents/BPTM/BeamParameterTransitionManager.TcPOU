@@ -7,6 +7,10 @@ Implements the procedure for safely transitioning between device states.
 NOTE:
 The BPTM will throw an error if the arbiter does not have enough space for the transition and new final assertion.
 
+FAULT HANDLING:
+bError/nErrId are latched. They are cleared only by the dedicated acknowledge input
+i_xReset, and only from a safe state (the BPTM is idle and not busy). A new requested
+assertion, a retry or a dropped request never dismisses a latched fault.
  *)
 {attribute 'no_check'}
 FUNCTION_BLOCK BeamParameterTransitionManager
@@ -31,6 +35,10 @@ VAR_INPUT
 
     // Rising edge to cycle back through the BPTM process. Use if something in the process timed out or failed. This will interrupt a current process
     bRetry : BOOL := FALSE;
+
+    // Acknowledge/reset of a latched fault (bError/nErrId). Honored only from a safe state:
+    // the BPTM must be idle and not busy. A new requested assertion or a retry never clears a fault.
+    i_xReset : BOOL := FALSE;
 END_VAR
 VAR_OUTPUT
 
@@ -103,11 +111,16 @@ bRetry := FALSE;
 rtDoneMoving(CLK:=i_xDoneMoving);
 bLatchDoneMoving S= rtDoneMoving.Q;
 
-// Logic for interrupting BPTM and changing requests
-IF nTargetAssertionID <> i_nRequestedAssertionID OR rtRetry.Q THEN
-
+// Latched fault acknowledgement
+// bError/nErrId are only cleared here, and only from a safe state (idle and not busy).
+// A new requested assertion or a retry must never dismiss a latched fault.
+IF i_xReset AND NOT bBusy AND (eBPTMState = E_BPTMState.Idle) THEN
     bError := FALSE;
     nErrID := 0;
+END_IF
+
+// Logic for interrupting BPTM and changing requests
+IF nTargetAssertionID <> i_nRequestedAssertionID OR rtRetry.Q THEN
 
     bDone := FALSE;
     bBusy := TRUE;
@@ -187,15 +200,20 @@ CASE eBPTMState OF
         eBPTMState := E_BPTMState.Idle;
 
     Error:
+        // The fault is latched here and only cleared by i_xReset; stop reporting the
+        // busy/done status of the aborted transition.
         bError := TRUE;
+        bDone := FALSE;
+        bBusy := FALSE;
         eBPTMState := E_BPTMState.Idle;
 END_CASE
 
 xEntry := ePrevState <> eBPTMState;
 ePrevState := eBPTMState;
 
-bDone R= bError;
-bBusy R= bError OR bDone;]]></ST>
+// A latched fault must not suppress the status of a later (interrupting) transition,
+// otherwise the caller's timeout/watchdog protection would be defeated until acknowledge.
+bBusy R= bDone;]]></ST>
     </Implementation>
     <Action Name="AssertFinalBP" Id="{4d723d61-220d-405f-a182-a1465a63ec6c}">
       <Implementation>

@@ -1,9 +1,20 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_JsonFileToJsonDoc" Id="{b6fe30de-ce9d-4faa-a7ae-6e28ef395974}" SpecialFunc="None">
-    <Declaration><![CDATA[FUNCTION_BLOCK FB_JsonFileToJsonDoc
+    <Declaration><![CDATA[(*
+FB_JsonFileToJsonDoc
+Reads a JSON file from a PLC into a JSON DOM (SJsonValue) and locates the entry for
+this PLC. Done with a non-blocking state machine (Step).
+
+FAULT HANDLING:
+bError/nErrId/sErrMsg are latched. They are cleared only by the dedicated acknowledge
+input i_xReset, and only from a safe state (idle and not busy). A new bExecute edge
+never dismisses a latched fault.
+*)
+FUNCTION_BLOCK FB_JsonFileToJsonDoc
 VAR_INPUT
     bExecute             : BOOL; //Rising Edge
+    i_xReset             : BOOL; //Acknowledge the latched bError/nErrId; only honored from a safe state (idle and not busy)
     sPLCName			 : STRING;
     sSrcNetId            : T_AmsNetId;
     sSrcPathName         : T_MaxString;
@@ -62,12 +73,21 @@ fb_GetLocalAmsNetId(bExecute:=);
 
 (* Retrieve JSON content *)
 RisingEdge(CLK:=bExecute);
+
+(* Latched fault acknowledgement.
+   bError/nErrId/sErrMsg are only cleared here, and only from a safe state:
+   the block is idle (Step 0) and not busy. Neither bExecute nor a completed
+   (or re-started) read dismisses a latched fault. *)
+IF i_xReset AND NOT bBusy AND (Step = 0) THEN
+    bError := FALSE;
+    nErrId := 0;
+    sErrMsg := '';
+END_IF
+
 CASE Step OF
     0:     (* Idle state *)
           IF RisingEdge.Q THEN
                bBusy := TRUE;
-               bError:= FALSE;
-               nErrId:=0;
                Step := 1;
                cbReadLength:=0;
                hSrcFile:=0;

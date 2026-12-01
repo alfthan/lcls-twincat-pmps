@@ -17,6 +17,11 @@ the arbitrate action of the arbiter FB.
 Note, this protection logic does not account for beam-off when determining fast-fault
 status. If a device is requesting a limited range of eV, this request must be honored,
 regardless of current beam-rate.
+
+FAULT HANDLING:
+The photon energy fast fault is latched. It is cleared only when the caller asserts
+i_xReset and the energy has already returned within the permitted range, i.e. from a
+safe state. The live energy comparison alone never dismisses a latched fault.
 *)
 {attribute 'reflection'}
 FUNCTION_BLOCK FB_PhotonEnergyWatcher
@@ -24,7 +29,8 @@ VAR_INPUT
     i_stCurrentBeamParams    :    ST_BeamParams; //Link to global beam params
     i_stMachineTargetBeamParams    :    ST_BeamParams; //Link to global machine target beam params
     i_stRequestedBeamParams    :    ST_BeamParams; //Link to arbiter output or beam param. requestor
-    // Reset fault
+    // Acknowledge/reset of the latched photon energy fast fault. Only honored while the
+    // energy is within the permitted range (safe state); the fault latches until then.
     i_xReset: BOOL;
     sName : STRING := 'PhotonEnergyWatcher';
 END_VAR
@@ -95,7 +101,12 @@ ELSIF evResidual = 0 THEN
     bLogOneShot := TRUE;
 END_IF
 
+// Latching fast fault (i_xAutoReset := FALSE). FB_FastFault only accepts a reset when
+// i_xOK is true, so i_xReset clears the fault only from a safe state and never because
+// the live energy comparison happened to re-evaluate.
 fbFF(i_xOK := xPhotonEnergyWithinBounds,
+    i_xReset := i_xReset,
+    i_xAutoReset := FALSE,
     io_fbFFHWO := io_fbFFHWO,);
 ]]></ST>
     </Implementation>

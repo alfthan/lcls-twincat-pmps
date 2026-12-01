@@ -16,7 +16,8 @@ END_VAR]]></Declaration>
     <Implementation>
       <ST><![CDATA[BPTMBasicFunction();
 InterruptAtAllSteps();
-FullArbError();]]></ST>
+FullArbError();
+FaultLatching();]]></ST>
     </Implementation>
     <Method Name="BPTMBasicFunction" Id="{70f68025-dfe3-432b-8778-ea5b6ded4985}">
       <Declaration><![CDATA[METHOD BPTMBasicFunction
@@ -546,6 +547,99 @@ fbBPTM_InterruptionTest(
 );
 
 fbSubSysIO(LA := fbArbiter, FFO := ffo);]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="FaultLatching" Id="{87cfea99-5461-4f98-9780-e1bd17e64eb8}">
+      <Declaration><![CDATA[// Verify a BPTM fault is latched and only cleared by the dedicated acknowledge
+// input, from a safe state. A new requested assertion or a retry must not dismiss it.
+METHOD FaultLatching
+VAR_INPUT
+END_VAR
+VAR
+    nTransitionID    :    UDINT := 16#AA00;
+    stTransition    :    ST_BeamParams := PMPS_GVL.cst0RateBeam;
+    nBadTransitionID    :    UDINT := 0; // Deliberately invalid
+    nFirstReqID    :    UDINT := 16#AA01;
+    nSecondReqID    :    UDINT := 16#AA02;
+    stReq    :    ST_BeamParams := (nRate := 1, nBCRange := 0);
+    nCycles    :    UINT;
+END_VAR
+VAR_INST
+    fbBPTMLatch    :    BeamParameterTransitionManager;
+    fbArbLatch    :    FB_Arbiter(1);
+    ffoLatch    :    FB_HardwareFFOutput := (bAutoReset := TRUE);
+    fbSubSysIOLatch    :    FB_DummyArbIO;
+END_VAR
+VAR CONSTANT
+    cMaxLatchCycles    :    UINT := 200;
+END_VAR]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('BPTM Latched Fault');
+
+fbSubSysIOLatch.AutoUpdateBP := TRUE;
+
+// An invalid transition assertion ID makes the BPTM latch a fault
+fbBPTMLatch.i_TransitionAssertionID := nBadTransitionID;
+fbBPTMLatch.i_stTransitionAssertion := stTransition;
+fbBPTMLatch.i_nRequestedAssertionID := nFirstReqID;
+fbBPTMLatch.i_stRequestedAssertion := stReq;
+
+nCycles := 0;
+REPEAT
+    fbBPTMLatch(fbArbiter := fbArbLatch, stCurrentBeamParameters := fbSubSysIOLatch.q_stSimulatedBPReadback);
+    fbSubSysIOLatch(LA := fbArbLatch, FFO := ffoLatch);
+    fbBPTMLatch.i_xDoneMoving := fbBPTMLatch.q_xTransitionAuthorized;
+    nCycles := nCycles + 1;
+UNTIL (fbBPTMLatch.bError AND fbBPTMLatch.eBPTMState = E_BPTMState.Idle) OR nCycles >= cMaxLatchCycles
+END_REPEAT
+
+AssertTrue(fbBPTMLatch.bError, 'BPTM did not latch a fault for an invalid transition assertion ID');
+AssertTrue(fbBPTMLatch.nErrId = PMPS_CODES.BadTransID, 'BPTM latched the wrong error code');
+
+// A new requested assertion ID must not dismiss the latched fault
+fbBPTMLatch.i_TransitionAssertionID := nTransitionID;
+fbBPTMLatch.i_nRequestedAssertionID := nSecondReqID;
+
+nCycles := 0;
+REPEAT
+    fbBPTMLatch(fbArbiter := fbArbLatch, stCurrentBeamParameters := fbSubSysIOLatch.q_stSimulatedBPReadback);
+    fbSubSysIOLatch(LA := fbArbLatch, FFO := ffoLatch);
+    fbBPTMLatch.i_xDoneMoving := fbBPTMLatch.q_xTransitionAuthorized;
+    nCycles := nCycles + 1;
+UNTIL fbBPTMLatch.eBPTMState = E_BPTMState.Idle OR nCycles >= cMaxLatchCycles
+END_REPEAT
+
+AssertTrue(fbBPTMLatch.bError, 'A new requested assertion ID dismissed the latched fault');
+AssertTrue(fbBPTMLatch.nErrId = PMPS_CODES.BadTransID, 'A new requested assertion ID cleared nErrId');
+
+// A retry must not dismiss the latched fault either
+fbBPTMLatch.bRetry := TRUE;
+fbBPTMLatch(fbArbiter := fbArbLatch, stCurrentBeamParameters := fbSubSysIOLatch.q_stSimulatedBPReadback);
+
+AssertTrue(fbBPTMLatch.bError, 'A retry dismissed the latched fault');
+
+// The acknowledge is ignored while the BPTM is not in a safe (idle, not busy) state
+fbBPTMLatch.i_xReset := TRUE;
+fbBPTMLatch(fbArbiter := fbArbLatch, stCurrentBeamParameters := fbSubSysIOLatch.q_stSimulatedBPReadback);
+
+AssertTrue(fbBPTMLatch.bError, 'The acknowledge was honored from an unsafe (busy) state');
+
+// Once the BPTM is idle again the acknowledge clears the latched fault
+nCycles := 0;
+REPEAT
+    fbBPTMLatch(fbArbiter := fbArbLatch, stCurrentBeamParameters := fbSubSysIOLatch.q_stSimulatedBPReadback);
+    fbSubSysIOLatch(LA := fbArbLatch, FFO := ffoLatch);
+    fbBPTMLatch.i_xDoneMoving := fbBPTMLatch.q_xTransitionAuthorized;
+    nCycles := nCycles + 1;
+UNTIL (NOT fbBPTMLatch.bError AND fbBPTMLatch.nErrId = 0) OR nCycles >= cMaxLatchCycles
+END_REPEAT
+
+AssertFalse(fbBPTMLatch.bError, 'The dedicated acknowledge did not clear the latched fault');
+AssertTrue(fbBPTMLatch.nErrId = 0, 'The dedicated acknowledge did not clear nErrId');
+
+fbBPTMLatch.i_xReset := FALSE;
+
+TEST_FINISHED();]]></ST>
       </Implementation>
     </Method>
   </POU>
