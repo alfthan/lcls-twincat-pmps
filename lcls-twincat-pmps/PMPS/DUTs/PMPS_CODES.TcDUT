@@ -18,7 +18,9 @@ TYPE PMPS_CODES :
         BadTransID := 16#301,
         TransAssrtFail := 16#302,
         FinalAssrtFail := 16#303,
-        NoRoomInArb := 16#304
+        NoRoomInArb := 16#304, // Arbiter has no room to add the transition and final assertions
+        WaitForBPTimeout := 16#305, // WaitForBP did not see the transition and final BPs asserted within PMPS_PARAM.BPTM_WAIT_TIMEOUT
+        MoveTimeout := 16#306 // Transitioning did not see move done from the device within PMPS_PARAM.BPTM_WAIT_TIMEOUT
 ) UINT;
 END_TYPE
 ]]></Declaration>

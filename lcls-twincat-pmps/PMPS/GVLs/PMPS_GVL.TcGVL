@@ -49,6 +49,9 @@ VAR_GLOBAL CONSTANT
     VISIBLE_TEST_VELOCITY    :    LREAL    := 10;
     FAST_TEST_VELOCITY        :    LREAL    := 100;
     MAX_DEVICE_STATES        :    UDINT    := 300;
+    // Fast fault type codes (ST_FFInfo.TypeCode): the fault class a fast fault reports to
+    // its FFO registration. Declared once here so every block reporting that class reuses it.
+    FF_TYPE_BEAMCLASS_WATCHER_INIT : UINT := 16#B; // FB_BeamClassWatcher: host name lookup did not complete during initialization
 
     TRANS_SCALING_FACTOR : REAL := REAL#1.0; // Scaling factor for fixed-point transmission
 

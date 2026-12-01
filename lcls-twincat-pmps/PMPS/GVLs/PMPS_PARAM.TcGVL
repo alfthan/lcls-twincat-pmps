@@ -6,6 +6,12 @@ VAR_GLOBAL CONSTANT
     MAX_FAST_FAULTS	:	UINT := 50; // Max fast faults for an FFO
     MAX_ASSERTIONS    :    UDINT := 20; //Maximum number of BP requests in the arbiter
     TRANS_MARGIN : REAL := REAL#0.20; // Allowed % margin above requested transmission level in SafeBPCompare (0.2000 = 20deci% default). Note: change this value if scaling factor changes.
+
+    // Bounded timeouts for asynchronous operations: a wait that expires is a failure,
+    // not a reason to keep waiting. Declared once here so every block bounding the same
+    // wait uses the same value.
+    BPTM_WAIT_TIMEOUT : TIME := T#60S; // Max time a BPTM may spend in WaitForBP (arbiter assertions) and in Transitioning (device move done)
+    HOSTNAME_LOOKUP_TIMEOUT : TIME := T#10S; // Max time a block waits for the asynchronous PLC host name lookup during initialization
 END_VAR]]></Declaration>
   </GVL>
 </TcPlcObject>
