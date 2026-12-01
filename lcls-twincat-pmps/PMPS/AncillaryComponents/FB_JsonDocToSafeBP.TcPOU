@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_JsonDocToSafeBP" Id="{be21f50f-6e98-4ce2-92ee-0a1b1ced09d9}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_JsonDocToSafeBP
@@ -29,8 +29,8 @@ VAR
     jsonParam		: SJsonValue;
     jsonnTran      : SJsonValue;
     jsonnRate      : SJsonValue;
-    Step: INT;
-    index: DINT;
+    nStep: INT;             // State machine step counter
+    nIndex: DINT;           // State array subscript
     nStateCount:DINT;
     RisingEdge           : R_TRIG;
 
@@ -48,14 +48,14 @@ END_VAR
       <ST><![CDATA[(* Retrieve JSON content *)
 RisingEdge(CLK:=bExecute);
 
-CASE Step OF
+CASE nStep OF
     0:     (* Idle state *)
           IF RisingEdge.Q THEN
                bBusy := TRUE;
                bError:= FALSE;
                nErrId:=0;
                sErrMsg :='';
-               Step := 20;
+               nStep := 20;
                fbLogger(sMsg:='Start Parsing Json DOC.', eSevr:=TcEventSeverity.Info);
           END_IF
 
@@ -64,29 +64,29 @@ CASE Step OF
         IF (bHasDevice) THEN
             jsonProp := fbJson.FindMember(jsonDoc, sDeviceName);
             IF jsonProp <> 0 THEN
-                Step := Step+1;
+                nStep := nStep+1;
                 ELSE
-                    Step := 900 + Step;
-                    nErrId := Step;
+                    nStep := 900 + nStep;
+                    nErrId := nStep;
                     bError := TRUE;
                     sErrMsg:=  CONCAT('Error device name not found in Json File : ',sDeviceName);
                 END_IF
         ELSE
-            Step := 900 + Step;
-            nErrId := Step;
+            nStep := 900 + nStep;
+            nErrId := nStep;
             bError := TRUE;
             sErrMsg:=  CONCAT('Error device name not found in Json File : ',sDeviceName);
         END_IF
 
      21: (*Check device States in DOM*)
              nStateCount :=0;
-             FOR Index:=LOWER_BOUND(arrStates,1) TO UPPER_BOUND(arrStates,1) BY 1 DO
-                  IF NOT ((arrStates[Index].sPmpsState= '') OR (arrStates[Index].sPmpsState= 'Invalid')) THEN
-                      IF NOT (fbJson.HasMember(jsonProp, arrStates[Index].sPmpsState)) THEN
-                              Step := 900+ Step;
-                              nErrId := Step;
+             FOR nIndex:=LOWER_BOUND(arrStates,1) TO UPPER_BOUND(arrStates,1) BY 1 DO
+                  IF NOT ((arrStates[nIndex].sPmpsState= '') OR (arrStates[nIndex].sPmpsState= 'Invalid')) THEN
+                      IF NOT (fbJson.HasMember(jsonProp, arrStates[nIndex].sPmpsState)) THEN
+                              nStep := 900+ nStep;
+                              nErrId := nStep;
                               bError := TRUE;
-                              sErrMsg:= CONCAT('Error loading device state in Json File : ',arrStates[Index].sPmpsState);
+                              sErrMsg:= CONCAT('Error loading device state in Json File : ',arrStates[nIndex].sPmpsState);
                               fbLogger(sMsg:= sErrMsg, eSevr:=TcEventSeverity.Critical);
                               EXIT;
                         ELSE
@@ -98,33 +98,33 @@ CASE Step OF
                   END_IF
             END_FOR
 
-           Step := Step+1;
+           nStep := nStep+1;
 
      22: //Make sure state array input has State name data
           IF (nStateCount =0) THEN
               bHasAllStates :=FALSE;
-              Step := 900+ Step;
-              nErrId := Step;
+              nStep := 900+ nStep;
+              nErrId := nStep;
               bError := TRUE;
               sErrMsg:= CONCAT('Error Input State array is empty : ',sDeviceName);
          ELSE
-             Step := Step+1;
+             nStep := nStep+1;
          END_IF;
 
      23:  (*loop Device State Arrays to find load all States BP*)
-          FOR Index:=LOWER_BOUND(arrStates,1) TO UPPER_BOUND(arrStates,1) BY 1 DO
-              IF NOT (arrStates[Index].sPmpsState= '') THEN
-                  IF(NOT M_LoadSafeBP(arrStates[Index].sPmpsState, Index)) THEN
-                      Step := 900+ Step;
-                      fbLogger.sMsg := CONCAT('Error Parsing beam parameters - Device/States: ', arrStates[Index].sPmpsState);
+          FOR nIndex:=LOWER_BOUND(arrStates,1) TO UPPER_BOUND(arrStates,1) BY 1 DO
+              IF NOT (arrStates[nIndex].sPmpsState= '') THEN
+                  IF(NOT M_LoadSafeBP(arrStates[nIndex].sPmpsState, nIndex)) THEN
+                      nStep := 900+ nStep;
+                      fbLogger.sMsg := CONCAT('Error Parsing beam parameters - Device/States: ', arrStates[nIndex].sPmpsState);
                       fbLogger(sMsg:= sErrMsg, eSevr:=TcEventSeverity.Critical);
                   END_IF
                ELSE
                     EXIT;
                END_IF
           END_FOR
-          IF (bHasAllParameters) THEN Step := 30;
-              ELSE Step := 900+ Step;
+          IF (bHasAllParameters) THEN nStep := 30;
+              ELSE nStep := 900+ nStep;
           END_IF
 
      30: (*ALL good here*)
@@ -134,16 +134,16 @@ CASE Step OF
           fbLogger(eSevr:=TcEventSeverity.Info);
          bExecute:= FALSE;
         bBusy:=FALSE;
-        Step := 0;
+        nStep := 0;
         FFO.i_xOK := TRUE;
 END_CASE
 
 
 //Fault in error state
-IF(Step>=900) THEN
+IF(nStep>=900) THEN
     FFO.i_xOK := FALSE;
     bBusy:=FALSE;
-    Step:=0;
+    nStep:=0;
 END_IF
 ACT_FFO();
 ACT_LOGGER();]]></ST>
@@ -170,7 +170,7 @@ IF tNewMessage.Q THEN fbLogger(sMsg:= sErrMsg, eSevr:=TcEventSeverity.Critical);
       <Declaration><![CDATA[METHOD M_LoadSafeBP : BOOL
 VAR_INPUT
     sStateName : STRING;
-    Index:DINT;
+    nStateIndex:DINT;
 END_VAR
 VAR
     //bHasAllParameters : BOOL := TRUE;
@@ -178,7 +178,7 @@ VAR
     nAperture:INT := -1;
     sEV:STRING;
     sBC:STRING;
-    nIndex:INT;
+    nNibbleIndex:INT;
 END_VAR
 ]]></Declaration>
       <Implementation>
@@ -189,26 +189,26 @@ IF bHasAllParameters THEN
     bHasAllParameters R= NOT fbJson.HasMember(jsonValue, 'nTran');
     IF (NOT bHasAllParameters) THEN fbLogger(sMsg:= 'Error Loading nTran', eSevr:=TcEventSeverity.Critical); END_IF
     jsonnTran := fbJson.FindMember(jsonValue, 'nTran');
-    arrStates[Index].stBeamParams.nTran := TO_REAL(fbJson.GetString(jsonnTran));
+    arrStates[nStateIndex].stBeamParams.nTran := TO_REAL(fbJson.GetString(jsonnTran));
 
     //nRate
     bHasAllParameters R= NOT fbJson.HasMember(jsonValue, 'nRate');
     IF (NOT bHasAllParameters) THEN fbLogger(sMsg:= 'Error Loading nRate', eSevr:=TcEventSeverity.Critical); END_IF
     jsonnRate := fbJson.FindMember(jsonValue, 'nRate');
-    arrStates[Index].stBeamParams.nRate:= TO_UDINT(fbJson.GetString(jsonnRate));
+    arrStates[nStateIndex].stBeamParams.nRate:= TO_UDINT(fbJson.GetString(jsonnRate));
 
     //neVRange
     bHasAllParameters R= NOT fbJson.HasMember(jsonValue, 'neVRange');
     jsonParam := fbJson.FindMember(jsonValue, 'neVRange');
     sEV:=(fbJson.GetString(jsonParam));
     bHasAllParameters R= NOT (LEN(sEV)=32);
-    This^.arrStates[Index].stBeamParams.neVRange :=0;
+    This^.arrStates[nStateIndex].stBeamParams.neVRange :=0;
     IF (NOT bHasAllParameters) THEN
         fbLogger(sMsg:= 'Error Loading eVRange', eSevr:=TcEventSeverity.Critical);
         ELSE
-            FOR nIndex := 0 TO PMPS_GVL.g_cBoundaries BY 1 DO
-                This^.arrStates[Index].stBeamParams.neVRange := SHL(This^.arrStates[Index].stBeamParams.neVRange,1);
-                This^.arrStates[Index].stBeamParams.neVRange := This^.arrStates[Index].stBeamParams.neVRange+HEXASCNIBBLE_TO_BYTE(sEV[nIndex]);
+            FOR nNibbleIndex := 0 TO PMPS_GVL.g_cBoundaries BY 1 DO
+                This^.arrStates[nStateIndex].stBeamParams.neVRange := SHL(This^.arrStates[nStateIndex].stBeamParams.neVRange,1);
+                This^.arrStates[nStateIndex].stBeamParams.neVRange := This^.arrStates[nStateIndex].stBeamParams.neVRange+HEXASCNIBBLE_TO_BYTE(sEV[nNibbleIndex]);
             END_FOR
     END_IF
 
@@ -217,13 +217,13 @@ IF bHasAllParameters THEN
     jsonParam := fbJson.FindMember(jsonValue, 'nBeamClassRange');
     sBC:=(fbJson.GetString(jsonParam));
     bHasAllParameters R= NOT (LEN(sBC)=15);
-    arrStates[Index].stBeamParams.nBCRange :=0;
+    arrStates[nStateIndex].stBeamParams.nBCRange :=0;
     IF (NOT bHasAllParameters) THEN
             fbLogger(sMsg:= 'Error Loading Beam Class Range. Make sure Bitmask is equal than 15 bits.', eSevr:=TcEventSeverity.Critical);
     ELSE
-        FOR nIndex := 0 TO 14 BY 1 DO
-            arrStates[Index].stBeamParams.nBCRange := SHL(arrStates[Index].stBeamParams.nBCRange,1);
-            arrStates[Index].stBeamParams.nBCRange := arrStates[Index].stBeamParams.nBCRange+HEXASCNIBBLE_TO_BYTE(sBC[nIndex]);
+        FOR nNibbleIndex := 0 TO 14 BY 1 DO
+            arrStates[nStateIndex].stBeamParams.nBCRange := SHL(arrStates[nStateIndex].stBeamParams.nBCRange,1);
+            arrStates[nStateIndex].stBeamParams.nBCRange := arrStates[nStateIndex].stBeamParams.nBCRange+HEXASCNIBBLE_TO_BYTE(sBC[nNibbleIndex]);
         END_FOR
      END_IF
 
@@ -244,12 +244,12 @@ IF bHasAllParameters THEN
         //Gap Height
         bHasAllParameters R= NOT fbJson.HasMember(jsonValue, 'ap_ygap');
         jsonParam := fbJson.FindMember(jsonValue, 'ap_ygap');
-        arrStates[Index].stBeamParams.astApertures[nAperture].Height := TO_REAL(fbJson.GetString(jsonParam));
+        arrStates[nStateIndex].stBeamParams.astApertures[nAperture].Height := TO_REAL(fbJson.GetString(jsonParam));
 
         //Gap Width
         bHasAllParameters R= NOT fbJson.HasMember(jsonValue, 'ap_xgap');
         jsonParam := fbJson.FindMember(jsonValue, 'ap_xgap');
-        arrStates[Index].stBeamParams.astApertures[nAperture].Width := TO_REAL(fbJson.GetString(jsonParam));
+        arrStates[nStateIndex].stBeamParams.astApertures[nAperture].Width := TO_REAL(fbJson.GetString(jsonParam));
 
         IF (NOT bHasAllParameters) THEN fbLogger(sMsg:= 'Error Loading aperture gap', eSevr:=TcEventSeverity.Critical); END_IF
     END_IF
@@ -258,25 +258,25 @@ IF bHasAllParameters THEN
     bHasAllParameters R= NOT fbJson.HasMember(jsonValue, 'id');
     jsonParam := fbJson.FindMember(jsonValue, 'id');
     IF (NOT bHasAllParameters) THEN fbLogger(sMsg:= 'Error Loading Assertion ID', eSevr:=TcEventSeverity.Critical); END_IF
-    arrStates[Index].nRequestAssertionID := TO_UDINT(fbJson.GetInt(jsonParam));
+    arrStates[nStateIndex].nRequestAssertionID := TO_UDINT(fbJson.GetInt(jsonParam));
 
     //Set to True to indicate this state has been initialized
-    arrStates[Index].bBeamParamsLoaded := bHasAllParameters;
+    arrStates[nStateIndex].bBeamParamsLoaded := bHasAllParameters;
 
     //Read additional Non-BP Parameters
     bHasAllParameters R= NOT fbJson.HasMember(jsonValue, 'reactive_temp');
     jsonParam := fbJson.FindMember(jsonValue, 'reactive_temp');
     IF (NOT bHasAllParameters) THEN fbLogger(sMsg:= 'Error Loading Temperature Threshold', eSevr:=TcEventSeverity.Critical); END_IF
-    arrStates[Index].stReactiveParams.nTempSP := TO_REAL(fbJson.GetString(jsonParam));
+    arrStates[nStateIndex].stReactiveParams.nTempSP := TO_REAL(fbJson.GetString(jsonParam));
 
     bHasAllParameters R= NOT fbJson.HasMember(jsonValue, 'reactive_pressure');
     jsonParam := fbJson.FindMember(jsonValue, 'reactive_pressure');
     IF (NOT bHasAllParameters) THEN fbLogger(sMsg:= 'Error Loading Pressure Threshold', eSevr:=TcEventSeverity.Critical); END_IF
-    arrStates[Index].stReactiveParams.nPressSP := TO_REAL(fbJson.GetString(jsonParam));
+    arrStates[nStateIndex].stReactiveParams.nPressSP := TO_REAL(fbJson.GetString(jsonParam));
 END_IF
 
 IF NOT(	bHasAllParameters) THEN
-    nErrId := 900+Step;
+    nErrId := 900+nStep;
     bError := TRUE;
     sErrMsg:= CONCAT('Error loading BP Data - Device-State: ',sStateName);
     fbLogger(sMsg:= sErrMsg, eSevr:=TcEventSeverity.Critical);

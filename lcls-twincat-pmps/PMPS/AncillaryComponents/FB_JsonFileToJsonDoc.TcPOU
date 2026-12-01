@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_JsonFileToJsonDoc" Id="{b6fe30de-ce9d-4faa-a7ae-6e28ef395974}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_JsonFileToJsonDoc
@@ -33,8 +33,8 @@ VAR
     fbFileClose          : FB_FileClose;
     fbFileRead           : FB_FileRead;
     hSrcFile             : UINT := 0;(* File handle of the source file *)
-    Step: INT;
-    index: DINT;
+    nStep: INT;    // State machine step counter
+    nIndex: DINT;  // Read-buffer clear subscript
     RisingEdge           : R_TRIG;
     (* Buffer *)
     sbuffRead			:STRING(100000);
@@ -62,13 +62,13 @@ fb_GetLocalAmsNetId(bExecute:=);
 
 (* Retrieve JSON content *)
 RisingEdge(CLK:=bExecute);
-CASE Step OF
+CASE nStep OF
     0:     (* Idle state *)
           IF RisingEdge.Q THEN
                bBusy := TRUE;
                bError:= FALSE;
                nErrId:=0;
-               Step := 1;
+               nStep := 1;
                cbReadLength:=0;
                hSrcFile:=0;
                fbLogger(sMsg:='Start Reading Json File.', eSevr:=TcEventSeverity.Info);
@@ -76,8 +76,8 @@ CASE Step OF
                PMPS_jsonDoc := 0;
                jsonDoc:=0;
                jsonProp:=0;
-               FOR index:=1  TO 100000 DO
-                  sbuffRead[index]:=0;   //clear buffer
+               FOR nIndex:=1  TO 100000 DO
+                  sbuffRead[nIndex]:=0;   //clear buffer
                END_FOR
                sErrMsg:='';
                nFileLength:=0;
@@ -90,7 +90,7 @@ CASE Step OF
           fbFileOpen( sNetId := sSrcNetId, sPathName := sSrcPathName,
                          nMode := FOPEN_MODEREAD OR FOPEN_MODETEXT,
                          ePath := PATH_GENERIC, tTimeout := tTimeOut, bExecute := TRUE );
-          Step := Step + 1;
+          nStep := nStep + 1;
 
     2: (* Check Open file was successful*)
           fbFileOpen( bExecute := FALSE );
@@ -99,10 +99,10 @@ CASE Step OF
                     nErrId := fbFileOpen.nErrId;
                     bError := TRUE;
                     sErrMsg:= CONCAT('Error Opening Json File. E:', TO_STRING(nErrId));
-                    Step := 900 + Step;
+                    nStep := 900 + nStep;
                ELSE
                     hSrcFile := fbFileOpen.hFile;
-                    Step := Step + 1;
+                    nStep := nStep + 1;
                END_IF
           END_IF
 
@@ -112,7 +112,7 @@ CASE Step OF
           fbFileRead( sNetId:=sSrcNetId, hFile:=hSrcFile,
                          pReadBuff:= ADR(sbuffRead), cbReadLen:= SIZEOF(sbuffRead),
                          bExecute:=TRUE, tTimeout:=tTimeOut );
-          Step := Step + 1;
+          nStep := nStep + 1;
 
     4: (* Check read file was successful and data read in buffer string*)
          fbFileRead( bExecute:= FALSE );
@@ -121,11 +121,11 @@ CASE Step OF
                     nErrId := fbFileRead.nErrId;
                     bError := TRUE;
                     sErrMsg:= CONCAT('Error reading Json File. E: ', TO_STRING(nErrId));
-                    Step := 900 +Step;
+                    nStep := 900 +nStep;
                ELSE
                     cbReadLength := fbFileRead.cbRead;
                     nFileLength := nFileLength + cbReadLength;
-                    Step := Step + 1 ;
+                    nStep := nStep + 1 ;
                END_IF
           END_IF
 
@@ -134,10 +134,10 @@ CASE Step OF
             nErrId := fbFileRead.nErrId;
             bError := TRUE;
             sErrMsg:= CONCAT( 'Zero bytes were read from the Json File. E:', TO_STRING(nErrId));
-            Step := 900 +Step;
+            nStep := 900 +nStep;
         ELSE // we read something, lets log about it
             fbLogger(sMsg:=CONCAT('Total numbers of Bytes read from file : ', TO_STRING(nFileLength)), eSevr:=TcEventSeverity.Info);
-            Step := Step + 1 ;
+            nStep := nStep + 1 ;
        END_IF;
 
 
@@ -146,7 +146,7 @@ CASE Step OF
      6: (* Close source file *)
         fbFileClose( bExecute := FALSE );
         fbFileClose( sNetId:=sSrcNetId, hFile:=hSrcFile, bExecute:=TRUE, tTimeout:=tTimeOut );
-          Step := Step + 1;
+          nStep := nStep + 1;
 
      7 :  (*Check file was closed successfully.*)
         fbFileClose( bExecute := FALSE );
@@ -154,19 +154,19 @@ CASE Step OF
                IF fbFileClose.bError THEN
                     nErrId := fbFileClose.nErrId;
                     bError := TRUE;
-                    Step:=900+Step;
+                    nStep:=900+nStep;
                     sErrMsg:= CONCAT('Error closing Json File. E:', TO_STRING(nErrId));
                END_IF
-               Step := Step + 1;
+               nStep := nStep + 1;
                hSrcFile := 0;
           END_IF
 
       8: (* Error or ready => Cleanup *)
           IF (hSrcFile <> 0 ) THEN
-               Step := 6; (* Close the source file *)
+               nStep := 6; (* Close the source file *)
           ELSE
               (* Ready *)
-               Step := 10;
+               nStep := 10;
           END_IF
 
      10: (*Parse read buffer string to JSON DOM object*)
@@ -174,10 +174,10 @@ CASE Step OF
         jsonDoc := fbJson.ParseDocument(sbuffRead);
         bfbJsonExceptionRaised:= fbJson.ExceptionRaised();
         IF (jsonDoc <> 0) AND NOT (bfbJsonExceptionRaised) THEN
-            Step := 20;
+            nStep := 20;
         ELSE
-            Step := 900 + Step;
-            nErrId := Step;
+            nStep := 900 + nStep;
+            nErrId := nStep;
             bError := TRUE;
             sErrMsg:= CONCAT('Error Parsing JSON Data. S:',TO_STRING(nErrId));
         END_IF
@@ -188,23 +188,23 @@ CASE Step OF
         IF (bHasPLC) THEN
             jsonProp := fbJson.FindMember(jsonDoc, sPLCName);
             IF jsonProp <> 0 THEN
-                Step := Step+1;
+                nStep := nStep+1;
                 ELSE
-                    Step := 900 + Step;
-                    nErrId := Step;
+                    nStep := 900 + nStep;
+                    nErrId := nStep;
                     bError := TRUE;
                     sErrMsg:=  CONCAT('Error Loading PLC data from Json File : ',sPLCName);
                 END_IF
         ELSE
-            Step := 900 + Step;
-            nErrId := Step;
+            nStep := 900 + nStep;
+            nErrId := nStep;
             bError := TRUE;
             sErrMsg:=  CONCAT('Error PLC name not found in Json File : ',sPLCName);
         END_IF
 
     21: (*write to the PMPS JSonDoc variable*)
       PMPS_jsonDoc := jsonProp;
-      Step := 30;
+      nStep := 30;
 
     30: (*ALL good here*)
         fbLogger(sMsg:='Reading and Parsing Json File Completed Successfully.', eSevr:=TcEventSeverity.Info);
@@ -213,15 +213,15 @@ CASE Step OF
         bExecute:= FALSE;
         bBusy:=FALSE;
         FFO.i_xOK := TRUE;
-        Step := 0;
+        nStep := 0;
 
 END_CASE
 
 //Fault in error state
-IF(Step>=900) THEN
+IF(nStep>=900) THEN
     FFO.i_xOK := FALSE;
     bBusy:=FALSE;
-    Step:=0;
+    nStep:=0;
 END_IF
 ACT_FFO();
 ACT_LOGGER();
