@@ -1,18 +1,42 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="F_SetGoodAttStatus" Id="{e6cd67bb-2bd9-4b3d-9199-950e5913b39f}" SpecialFunc="None">
-    <Declaration><![CDATA[//Use for testing purposes to set the attenuator status to a good state
+    <Declaration><![CDATA[(*
+Builds an attenuator status word in a good state, for use in testing.
+
+The status bits are the ones read by F_AttenuatorOK:
+  bit 0: transmission steady
+  bit 1: transmission changing
+  bit 2: local mode
+  bit 3: PMPS mode
+  bit 4: attenuator OK verdict, gates the other bits
+
+The OK bits (0, 3 and 4) are set on a copy of the supplied status word, so
+pass a word with bit 2 clear to describe a PMPS-mode attenuator that a device
+may trust. The result is returned through the function name; the input is
+read-only and nothing is written back through it.
+
+History:
+2026-12-01 - renamed the status word input xStatus -> nStatus, to match the
+project's type-prefix scheme (n = integer, not BOOL), and return the built
+word through the function name instead of writing to the by-value input.
+*)
 FUNCTION F_SetGoodAttStatus : UINT
 VAR_INPUT
-    xStatus : UINT;
+    nStatus : UINT; // status word to derive the good status word from
 END_VAR
 VAR
+    nGoodStatus : UINT; // copy of nStatus with the OK bits set, returned to the caller
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[xStatus.0 := 1;
-xStatus.3 := 1;
-xStatus.4 := 1;]]></ST>
+      <ST><![CDATA[nGoodStatus := nStatus;
+
+nGoodStatus.0 := TRUE; // transmission steady
+nGoodStatus.3 := TRUE; // PMPS mode
+nGoodStatus.4 := TRUE; // attenuator OK
+
+F_SetGoodAttStatus := nGoodStatus;]]></ST>
     </Implementation>
   </POU>
 </TcPlcObject>
