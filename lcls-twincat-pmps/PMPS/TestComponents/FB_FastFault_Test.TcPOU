@@ -18,7 +18,8 @@ END_VAR
     <Implementation>
       <ST><![CDATA[FFCombinedFunctionality();
 FFRegistration();
-FFOvrdAndNextFault();]]></ST>
+FFOvrdAndNextFault();
+FFPolarityAndVeto();]]></ST>
     </Implementation>
     <Method Name="FFCombinedFunctionality" Id="{a87e81fa-eb2b-44b4-80d9-4461fa087530}">
       <Declaration><![CDATA[METHOD FFCombinedFunctionality
@@ -27,6 +28,7 @@ END_VAR
 VAR_INST
     fbFF    :    FB_FastFault;
     fbFFO    :    FB_HardwareFFOutput;
+    rFF    :    REFERENCE TO ST_FF;
 
 END_VAR]]></Declaration>
       <Implementation>
@@ -41,6 +43,11 @@ fbFF(io_fbFFHWO := fbFFO, //FF reset somehwere in code
 
 fbFFO.EvaluateOutput(); //FFO eval called at end of cycle
 
+rFF REF= fbFFO.astFF[fbFF.RegistrationIdx];
+
+//Beam-permitted polarity: TRUE means the fast fault permits beam.
+AssertTrue(rFF.BeamPermitted,
+    'Cleared and reset fast fault should permit beam');
 AssertTrue(fbFFO.q_xFastFaultOut,
     'Fast fault did not clear');
 
@@ -54,6 +61,8 @@ fbFF(io_fbFFHWO := fbFFO, //FF faulted
 
 fbFFO.EvaluateOutput(); //FFO eval called at end of cycle
 
+AssertFalse(rFF.BeamPermitted,
+    'Faulted fast fault should not permit beam');
 AssertFalse(fbFFO.q_xFastFaultOut,
     'Fast fault did not trip the beam');
 
@@ -173,6 +182,8 @@ fbFF(io_fbFFHWO := fbFFO, //FF faulted
 fbFFO.ExecuteNoLog(); //FFO eval called at end of cycle
 
 
+//Wait for a cycle in which the override is active and, one cycle later, the still faulted
+//fast fault permits beam again through the override (BeamPermitted TRUE = beam permitted).
 IF rFF.Ovrd.Active AND rFF.BeamPermitted THEN
 
     AssertTrue(fbFFO.q_xFastFaultOut,
@@ -181,11 +192,12 @@ IF rFF.Ovrd.Active AND rFF.BeamPermitted THEN
     OvrdActvTstDone := TRUE;
 END_IF
 
+//Wait for the override to expire with the fault still present: the fault was masked, not
+//cleared, so the fast fault holds beam off again and the FFO output drops.
 IF OvrdActvTstDone and NOT rFF.Ovrd.Active and not rff.BeamPermitted THEN
 
     AssertFalse(fbFFO.q_xFastFaultOut,
         'Fast fault override expired so beam should be off.');
-   // AssertFalse(rFF.BeamPermitted, 'Beam should not be permitted now');
 
     TestsDone := TRUE;
 END_IF
@@ -213,6 +225,144 @@ fbFF(io_fbFFHWO := fbFFO);
 
 AssertEquals_STRING(fbFF.sPath, fbFFO.astFF[fbFF.RegistrationIdx].Info.sPath,
     'FF registration with FFO did not succeed');
+
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="FFPolarityAndVeto" Id="{9626702b-0695-4abb-8127-4b97ac48dcdd}">
+      <Declaration><![CDATA[//Verifies the beam-permitted polarity of ST_FF.BeamPermitted and of the FFO output, and the
+//veto and reset semantics that feed it: TRUE in either means beam is permitted.
+METHOD FFPolarityAndVeto
+VAR_INPUT
+END_VAR
+VAR_INST
+    fbVetoableFF    :    FB_FastFault :=(
+        i_xAutoReset := TRUE,
+        i_xVetoable := TRUE);
+    fbLockedFF    :    FB_FastFault :=(
+        i_xAutoReset := TRUE,
+        i_xVetoable := FALSE); //Veto must never mask this one
+    fbFFO    :    FB_HardwareFFOutput := (
+        bAutoReset := TRUE);
+    rVetoableFF    :    REFERENCE TO ST_FF;
+    rLockedFF    :    REFERENCE TO ST_FF;
+END_VAR]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('FFPolarityAndVeto');
+
+//Both fast faults healthy and no veto requested: beam is permitted.
+fbFFO(i_xVeto := FALSE);
+
+fbVetoableFF(io_fbFFHWO := fbFFO,
+    i_xOK := TRUE);
+
+fbLockedFF(io_fbFFHWO := fbFFO,
+    i_xOK := TRUE);
+
+fbFFO.EvaluateOutput(); //FFO eval called at end of cycle
+
+rVetoableFF REF= fbFFO.astFF[fbVetoableFF.RegistrationIdx];
+rLockedFF REF= fbFFO.astFF[fbLockedFF.RegistrationIdx];
+
+AssertTrue(rVetoableFF.BeamPermitted,
+    'Healthy fast fault should permit beam, BeamPermitted TRUE means beam permitted');
+AssertTrue(rLockedFF.BeamPermitted,
+    'Healthy fast fault should permit beam, BeamPermitted TRUE means beam permitted');
+AssertTrue(fbFFO.q_xFastFaultOut,
+    'Healthy fast faults should leave the FFO output permitting beam');
+
+//The vetoable fast fault faults: it holds beam off and the FFO output drops.
+fbVetoableFF(io_fbFFHWO := fbFFO,
+    i_xOK := FALSE);
+
+fbLockedFF(io_fbFFHWO := fbFFO,
+    i_xOK := TRUE);
+
+fbFFO.EvaluateOutput(); //FFO eval called at end of cycle
+
+AssertFalse(rVetoableFF.BeamPermitted,
+    'Faulted fast fault should hold beam off');
+AssertFalse(fbFFO.q_xFastFaultOut,
+    'Faulted fast fault should trip the beam');
+
+//Veto asserted: it masks the vetoable fast fault, which permits beam again.
+fbFFO(i_xVeto := TRUE);
+
+fbVetoableFF(io_fbFFHWO := fbFFO,
+    i_xOK := FALSE);
+
+fbLockedFF(io_fbFFHWO := fbFFO,
+    i_xOK := TRUE);
+
+fbFFO.EvaluateOutput(); //FFO eval called at end of cycle
+
+AssertTrue(rVetoableFF.BeamPermitted,
+    'Veto should mask a vetoable fast fault and permit beam');
+AssertTrue(fbFFO.q_xFastFaultOut,
+    'Veto should let the FFO output permit beam again');
+
+//The non-vetoable fast fault faults while the veto is asserted: the veto must not mask it.
+fbFFO(i_xVeto := TRUE);
+
+fbVetoableFF(io_fbFFHWO := fbFFO,
+    i_xOK := FALSE);
+
+fbLockedFF(io_fbFFHWO := fbFFO,
+    i_xOK := FALSE);
+
+fbFFO.EvaluateOutput(); //FFO eval called at end of cycle
+
+AssertTrue(rVetoableFF.BeamPermitted,
+    'Veto should still mask the vetoable fast fault');
+AssertFalse(rLockedFF.BeamPermitted,
+    'Veto must not mask a fast fault that is not vetoable');
+AssertFalse(fbFFO.q_xFastFaultOut,
+    'Non-vetoable faulted fast fault should trip the beam');
+
+//The non-vetoable fast fault recovers and auto-resets: beam is permitted again.
+fbVetoableFF(io_fbFFHWO := fbFFO,
+    i_xOK := FALSE);
+
+fbLockedFF(io_fbFFHWO := fbFFO,
+    i_xOK := TRUE);
+
+fbFFO.EvaluateOutput(); //FFO eval called at end of cycle
+
+AssertTrue(rLockedFF.BeamPermitted,
+    'Recovered fast fault should permit beam again');
+AssertTrue(fbFFO.q_xFastFaultOut,
+    'FFO output should permit beam again');
+
+//Veto released: the vetoable fast fault was only masked, never cleared, so it holds beam off
+//again now that nothing masks it.
+fbFFO(i_xVeto := FALSE);
+
+fbVetoableFF(io_fbFFHWO := fbFFO,
+    i_xOK := FALSE);
+
+fbLockedFF(io_fbFFHWO := fbFFO,
+    i_xOK := TRUE);
+
+fbFFO.EvaluateOutput(); //FFO eval called at end of cycle
+
+AssertFalse(rVetoableFF.BeamPermitted,
+    'Released veto should expose the still faulted vetoable fast fault');
+AssertFalse(fbFFO.q_xFastFaultOut,
+    'Released veto should trip the beam again');
+
+//The fault condition clears and auto-reset runs: beam is permitted again.
+fbVetoableFF(io_fbFFHWO := fbFFO,
+    i_xOK := TRUE);
+
+fbLockedFF(io_fbFFHWO := fbFFO,
+    i_xOK := TRUE);
+
+fbFFO.EvaluateOutput(); //FFO eval called at end of cycle
+
+AssertTrue(rVetoableFF.BeamPermitted,
+    'Cleared fast fault should permit beam again after auto-reset');
+AssertTrue(fbFFO.q_xFastFaultOut,
+    'FFO output should permit beam again after the fault clears and resets');
 
 TEST_FINISHED();]]></ST>
       </Implementation>

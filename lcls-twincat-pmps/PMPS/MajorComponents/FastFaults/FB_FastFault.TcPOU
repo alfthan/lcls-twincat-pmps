@@ -3,6 +3,8 @@
   <POU Name="FB_FastFault" Id="{4f87b098-c3de-4b74-a706-919749bcb97f}" SpecialFunc="None">
     <Declaration><![CDATA[(* Fast Fault
 2019-9-13 A. Wallace
+2026-12-1  Documentation only: state the beam-permitted polarity and the
+           reset/override/veto semantics of the state this block contributes to.
 
 Use this block to generate a beam-off fault. Connects to a fast fault hardware output
 function block to contribute to the state of the fast fault output (FFO).
@@ -10,6 +12,17 @@ function block to contribute to the state of the fast fault output (FFO).
 If the i_xOK goes false, the associated FFO will go false, despite the state of any other
 contributing fast faults, unless the FFO is currently vetoed.
 
+Polarity of the contribution: the FFO keeps one ST_FF per registered fast fault and
+recalculates its BeamPermitted member every cycle. ST_FF.BeamPermitted is TRUE while this
+fast fault permits beam and FALSE while it holds beam off; the FFO output q_xFastFaultOut
+follows the same polarity (TRUE = beam permitted). TRUE requires one of:
+  - the fault is cleared and has been reset (i_xReset, or i_xAutoReset for a non-latching
+    fast fault), which clears the latched fault state set by i_xOK going FALSE,
+  - an override is active for this fast fault, or
+  - the FFO veto input is asserted and this fast fault is vetoable (i_xVetoable).
+Override and veto mask only the beam-permitted result; they do not clear the latched fault
+state, so beam is held off again when the override expires or the veto is released unless
+the fault has cleared and been reset in the meantime.
 *)
 {attribute 'reflection'}
 FUNCTION_BLOCK FB_FastFault

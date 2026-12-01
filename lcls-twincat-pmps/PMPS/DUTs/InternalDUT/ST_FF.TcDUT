@@ -1,7 +1,11 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <DUT Name="ST_FF" Id="{094c3b6d-2520-434c-a3ca-cb69d8e069ce}">
-    <Declaration><![CDATA[TYPE ST_FF :
+    <Declaration><![CDATA[// Per-fast-fault state, one entry in FB_HardwareFFOutput.astFF.
+// Holds the latched fault state of a single fast fault, its override and its diagnostics.
+// See the BeamPermitted comment below for the beam-permitted polarity and for the
+// reset/override/veto semantics of this structure.
+TYPE ST_FF :
 STRUCT
     {attribute 'pytmc' := '
         pv: Info
@@ -17,22 +21,36 @@ STRUCT
         pv: OK
         io: i
      '}
-    OK   :   BOOL; // Fault logic state
+    OK   :   BOOL; // Fault logic state, TRUE while the contributing fast fault condition is healthy
 
-    FaultAck : BOOL; // Set when faulted, reset by logger.
-    ClearAck : BOOL;
+    FaultAck : BOOL; // Set when this fast fault begins to hold beam off, cleared by ExecuteLogging.
+    ClearAck : BOOL; // Set when this fast fault stops holding beam off, cleared by ExecuteLogging.
 
+    // BeamPermitted polarity: TRUE means beam is permitted for this fast fault,
+    // FALSE means this fast fault is holding beam off. It is recalculated every cycle by
+    // FB_HardwareFFOutput.IdxCheckIn as TRUE when any of the following holds:
+    //   - the latched fault is cleared (bsFF.Q1),
+    //   - an override is active (Ovrd.Active), or
+    //   - the FFO veto is asserted and this fast fault is vetoable (i_xVeto AND Info.Vetoable).
+    // Reset: bsFF.Q1 is set by a reset request (Reset below, from EPICS or from other PLC
+    // logic) or by Info.AutoReset, and is cleared while OK is FALSE. A faulted fast fault
+    // therefore only permits beam again once it is healthy and has been reset.
+    // Override and veto mask only the beam-permitted result; the latched fault state is left
+    // untouched, so beam is held off again when the override or veto is released unless the
+    // fault has cleared and a reset (or auto-reset) has run.
+    // It defaults to FALSE (no reset yet, no override, no veto), which holds beam off.
+///////////////////////////////////////////
     {attribute 'pytmc' := '
         pv: BeamPermitted
         io: i
      '}
-    BeamPermitted   :   BOOL; // Result of reset, veto, and fault logic, true beam off boolean
+    BeamPermitted   :   BOOL;
 
     {attribute 'pytmc' := '
         pv: Reset
         io: o
      '}
-    Reset   :   BOOL;
+    Reset   :   BOOL; // Reset request from EPICS or from other PLC logic, cleared by IdxCheckIn
 
     bsFF    :    RS;
     rtReset    :    R_TRIG;

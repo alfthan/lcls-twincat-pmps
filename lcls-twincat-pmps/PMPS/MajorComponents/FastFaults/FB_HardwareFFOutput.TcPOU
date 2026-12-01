@@ -310,7 +310,12 @@ VAR_INPUT
 END_VAR
 VAR
     stFF : ST_FF;
-    BeamPermitted : BOOL;
+
+    // Beam-permitted polarity, used consistently below and in ST_FF.BeamPermitted:
+    // TRUE = beam is permitted for this fast fault, FALSE = this fast fault holds beam off.
+    xFaultCleared : BOOL; // Latched fault state clear (fault healthy, reset or auto-reset done)
+    xVetoMasked : BOOL; // Veto device is asserting and this fast fault allows veto masking
+    xBeamPermitted : BOOL; // Result of the reset, override and veto logic below
 END_VAR]]></Declaration>
       <Implementation>
         <ST><![CDATA[Idx := LIMIT(1,Idx,FF_ARRAY_UPPER_BOUND);
@@ -322,12 +327,24 @@ stFF.OK := OK;
 // Reset and latching logic
 stFF.rtReset(CLK:=stFF.Reset (*epics*) OR Reset (*from other PLC logic *) );
 stFF.Reset R= stFF.rtReset.Q;
+// bsFF is reset dominant: a fault (OK FALSE) clears the latch, and the latch is only set again
+// by a fresh reset request or by auto-reset once the fault is healthy. bsFF.Q1 therefore means
+// "fault cleared and reset": TRUE permits beam, FALSE holds beam off.
 stFF.bsFF(SET := stFF.rtReset.Q OR stFF.Info.AutoReset, RESET1:= NOT OK);
 
-BeamPermitted := stFF.bsFF.Q1 OR stFF.Ovrd.Active OR (i_xVeto AND stFF.Info.Vetoable);
+// Beam is permitted through any one of three independent paths:
+//   - the fault is cleared and has been reset (xFaultCleared),
+//   - an override is active, which masks the fault for the override duration (Ovrd.Active), or
+//   - the veto device is asserting and this fast fault is vetoable (xVetoMasked).
+// Override and veto only mask the result: the latched fault state is untouched, so beam is
+// held off again as soon as the override expires or the veto is released, unless the fault has
+// cleared and a reset (or auto-reset) has run in the meantime.
+xFaultCleared := stFF.bsFF.Q1;
+xVetoMasked := i_xVeto AND stFF.Info.Vetoable;
+xBeamPermitted := xFaultCleared OR stFF.Ovrd.Active OR xVetoMasked;
 
 // Fault generation
-IF NOT BeamPermitted THEN
+IF NOT xBeamPermitted THEN
     THIS^.xOK := FALSE; //Very clever, thanks Zach!
 END_IF
 
@@ -338,13 +355,15 @@ IF stFF.ftCountFault.Q THEN PMPS_GVL.AccumulatedFF := PMPS_GVL.AccumulatedFF + 1
 //Clear pushbuttons
 stFF.Reset := FALSE;
 
-// Log when this fault faults
-stFF.FaultAck S= stFF.BeamPermitted AND NOT BeamPermitted;
+// Log when this fault faults (was permitting beam, now holds beam off)
+stFF.FaultAck S= stFF.BeamPermitted AND NOT xBeamPermitted;
 
-// Log when this fault has cleared
-stFF.ClearAck S= BeamPermitted AND NOT stFF.BeamPermitted;
+// Log when this fault has cleared (was holding beam off, now permits beam)
+stFF.ClearAck S= xBeamPermitted AND NOT stFF.BeamPermitted;
 
-stFF.BeamPermitted := BeamPermitted;
+// Publish this cycle's result. The two edges above compare the new value against the value
+// left in ST_FF.BeamPermitted by the previous cycle, which is also what EPICS reads.
+stFF.BeamPermitted := xBeamPermitted;
 
 // Copy state back to ff struct
 THIS^.astFF[Idx] := stFF;]]></ST>
