@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="BeamParameterTransitionManager" Id="{f431705f-a58e-48ab-bbd5-262d6c623c7b}" SpecialFunc="None">
     <Declaration><![CDATA[(*
@@ -76,7 +76,7 @@ VAR
     ffTimeout : FB_FastFault := (
         i_Desc := 'Preemptive requests timed out in BPTM',
         i_TypeCode := 16#A,
-        i_xAutoReset := FALSE);
+        i_xAutoReset := FALSE, i_xVetoable := TRUE); // Veto device may mask this fault (explicit opt-in)
 
     rtDoneMoving : R_TRIG;
     bLatchDoneMoving : BOOL;

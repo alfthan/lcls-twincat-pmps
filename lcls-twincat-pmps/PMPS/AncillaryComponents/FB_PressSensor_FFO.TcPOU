@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_PressSensor_FFO" Id="{09ab3883-be1e-4684-be4b-0a2f4c088ff5}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_PressSensor_FFO
@@ -40,7 +40,7 @@ VAR
     bFAULT_OK:BOOL :=FALSE;
     FFO    :    FB_FastFault :=(
         i_Desc := 'Fault occurs when the temprature trip point is reached',
-        i_TypeCode := 16#f700);
+        i_TypeCode := 16#f700, i_xVetoable := TRUE); // Veto device may mask this fault (explicit opt-in)
     rtRESET	:	R_TRIG;
     ftFAULT	:	F_TRIG;
     fbLogger : FB_LogMessage := (eSubsystem:=E_SubSystem.MPS, nMinTimeViolationAcceptable:=10);

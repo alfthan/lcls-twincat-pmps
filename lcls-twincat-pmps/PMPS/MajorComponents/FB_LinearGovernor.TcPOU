@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_LinearGovernor" Id="{07e517ca-7850-4f18-a618-982393f377e9}" SpecialFunc="None">
     <Declaration><![CDATA[
@@ -73,8 +73,8 @@ VAR
     xStateLookupError: BOOL;
     // A transition needs to be requested at least once before we start latching any state.
     xTransitionHasBeenRequested: BOOL := FALSE;
-    ffBeamParamsOK : FB_FastFault;
-    ffActuatorBoundsOK    :    FB_FastFault;
+    ffBeamParamsOK : FB_FastFault := (i_xVetoable := TRUE); // Veto device may mask this fault (explicit opt-in)
+    ffActuatorBoundsOK    :    FB_FastFault := (i_xVetoable := TRUE); // Veto device may mask this fault (explicit opt-in)
 END_VAR
 ]]></Declaration>
     <Implementation>

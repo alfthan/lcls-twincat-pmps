@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_BeamClassWatcher" Id="{677f919e-aae8-4b0a-b3e5-5af158fb050e}" SpecialFunc="None">
     <Declaration><![CDATA[(*
@@ -35,7 +35,7 @@ VAR
     fbFF    :    FB_FastFault :=(
         i_DevName := sName,
         i_Desc := 'Fault occurs when the asserted beamclass or pv beam class falls outside the permitted range.',
-        i_TypeCode := 7 );
+        i_TypeCode := 7, i_xVetoable := TRUE ); // Veto device may mask this fault (explicit opt-in)
 
    {attribute 'pytmc' := '
         pv: ResidualBeamClass

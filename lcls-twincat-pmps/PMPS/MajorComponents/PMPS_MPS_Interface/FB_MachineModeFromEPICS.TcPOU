@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_MachineModeFromEPICS" Id="{e77c5ce7-1295-45e2-913d-511a3f59fc41}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_MachineModeFromEPICS
@@ -26,7 +26,7 @@ VAR
         i_DevName := 'Arbiter',
         i_Desc := 'Issue with Machine mode readback from Accelerator. Gateway or EPICS connection. Must be fixed.',
         i_TypeCode := 16#313,
-        i_xAutoReset:=True);
+        i_xAutoReset:=True, i_xVetoable := TRUE); // Veto device may mask this fault (explicit opt-in)
 END_VAR
 VAR CONSTANT
     cFailSafeMM : USINT := 3;

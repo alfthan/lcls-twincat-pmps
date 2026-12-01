@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_TempSensor_FFO" Id="{e7283f0f-d3c0-4044-8021-5daf2e8ba234}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_TempSensor_FFO EXTENDS FB_TempSensor
@@ -33,7 +33,7 @@ VAR
     bFAULT_OK:BOOL :=FALSE;
     FFO    :    FB_FastFault :=(
         i_Desc := 'Fault occurs when the temprature trip point is reached',
-        i_TypeCode := 16#f700);
+        i_TypeCode := 16#f700, i_xVetoable := TRUE); // Veto device may mask this fault (explicit opt-in)
     rtRESET	:	R_TRIG;
     ftFAULT	:	F_TRIG;
     ftConnected	:	F_TRIG;

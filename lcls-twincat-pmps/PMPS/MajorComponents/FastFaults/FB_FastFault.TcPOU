@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_FastFault" Id="{4f87b098-c3de-4b74-a706-919749bcb97f}" SpecialFunc="None">
     <Declaration><![CDATA[(* Fast Fault
@@ -8,7 +8,7 @@ Use this block to generate a beam-off fault. Connects to a fast fault hardware o
 function block to contribute to the state of the fast fault output (FFO).
 
 If the i_xOK goes false, the associated FFO will go false, despite the state of any other
-contributing fast faults, unless the FFO is currently vetoed.
+contributing fast faults, unless the FFO is currently vetoed. Veto masking is a safety-relevant permit and is denied by default: i_xVetoable is FALSE, so an instantiation must explicitly set i_xVetoable := TRUE during commissioning before the FFO veto device input may mask this fault.
 
 *)
 {attribute 'reflection'}
@@ -18,7 +18,7 @@ VAR_INPUT
     i_xOK        :    BOOL; // Connect to fast-fault condition (false produces fault)
     i_xReset    :    BOOL; // Resets when i_xOK is true and this is true
     i_xAutoReset : BOOL := FALSE; // Automatically clear fast fault (latching vs non-latching)
-    i_xVetoable : BOOL := TRUE; // Mask this fast fault if the FFO veto device is true
+    i_xVetoable : BOOL := FALSE; // Mask this fast fault if the FFO veto device is true. Default FALSE: masking must be enabled explicitly
 
     i_DevName : T_MaxString := ''; // Device name for diagnostic
     i_Desc : T_MaxString := ''; // Description of fast fault (you should set at init)

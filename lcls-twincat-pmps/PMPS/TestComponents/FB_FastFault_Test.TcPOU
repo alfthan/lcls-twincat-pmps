@@ -18,7 +18,8 @@ END_VAR
     <Implementation>
       <ST><![CDATA[FFCombinedFunctionality();
 FFRegistration();
-FFOvrdAndNextFault();]]></ST>
+FFOvrdAndNextFault();
+FFVetoableDefaultAndOptIn();]]></ST>
     </Implementation>
     <Method Name="FFCombinedFunctionality" Id="{a87e81fa-eb2b-44b4-80d9-4461fa087530}">
       <Declaration><![CDATA[METHOD FFCombinedFunctionality
@@ -213,6 +214,65 @@ fbFF(io_fbFFHWO := fbFFO);
 
 AssertEquals_STRING(fbFF.sPath, fbFFO.astFF[fbFF.RegistrationIdx].Info.sPath,
     'FF registration with FFO did not succeed');
+
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="FFVetoableDefaultAndOptIn" Id="{7b3f1c6e-2d4a-4c58-9a11-4f6b0d2e9c31}">
+      <Declaration><![CDATA[{attribute 'no_check'}
+METHOD FFVetoableDefaultAndOptIn
+VAR_INPUT
+END_VAR
+VAR_INST
+    // Fast fault left at its declaration defaults: the veto device must not mask it
+    fbFFDefault    : FB_FastFault;
+    // Fast fault with the explicit commissioning opt-in: the veto device may mask it
+    fbFFOptIn    : FB_FastFault := (i_xVetoable := TRUE);
+    fbFFODefault    : FB_HardwareFFOutput := (i_sNetID := '');
+    fbFFOOptIn    : FB_HardwareFFOutput := (i_sNetID := '');
+END_VAR]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('FFVetoableDefaultAndOptIn');
+
+// Bring both fast fault outputs to the permitted state and register the faults
+fbFFODefault.i_xReset := TRUE;
+fbFFOOptIn.i_xReset := TRUE;
+fbFFDefault(io_fbFFHWO := fbFFODefault, i_xOK := TRUE);
+fbFFOptIn(io_fbFFHWO := fbFFOOptIn, i_xOK := TRUE);
+
+// Veto masking is a safety-relevant permit: FALSE unless it was explicitly opted in to
+AssertFalse(fbFFDefault.FFInfo.Vetoable,
+    'Fast fault must not be vetoable by default');
+AssertTrue(fbFFOptIn.FFInfo.Vetoable,
+    'Explicit i_xVetoable := TRUE must be honoured');
+
+// Engage the veto device input on both fast fault outputs
+fbFFODefault.i_xVeto := TRUE;
+fbFFOOptIn.i_xVeto := TRUE;
+fbFFDefault(io_fbFFHWO := fbFFODefault, i_xOK := TRUE);
+fbFFOptIn(io_fbFFHWO := fbFFOOptIn, i_xOK := TRUE);
+fbFFODefault.EvaluateOutput();
+fbFFOOptIn.EvaluateOutput();
+
+AssertTrue(fbFFODefault.q_xFastFaultOut,
+    'Healthy fast fault must leave the beam permitted');
+AssertTrue(fbFFOOptIn.q_xFastFaultOut,
+    'Healthy fast fault must leave the beam permitted');
+
+// Trip both fast faults while the veto device is engaged
+fbFFODefault.i_xReset := FALSE;
+fbFFOOptIn.i_xReset := FALSE;
+fbFFDefault(io_fbFFHWO := fbFFODefault, i_xOK := FALSE);
+fbFFOptIn(io_fbFFHWO := fbFFOOptIn, i_xOK := FALSE);
+fbFFODefault.EvaluateOutput();
+fbFFOOptIn.EvaluateOutput();
+
+// Default (not vetoable): the veto device input must not mask the fault
+AssertFalse(fbFFODefault.q_xFastFaultOut,
+    'Default fast fault must not be masked by the veto device');
+// Opted in (vetoable): the veto device input masks the fault, as commissioned
+AssertTrue(fbFFOOptIn.q_xFastFaultOut,
+    'Vetoable fast fault must be masked while the veto device is engaged');
 
 TEST_FINISHED();]]></ST>
       </Implementation>

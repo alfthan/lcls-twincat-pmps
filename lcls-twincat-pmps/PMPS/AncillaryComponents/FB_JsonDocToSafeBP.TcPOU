@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_JsonDocToSafeBP" Id="{be21f50f-6e98-4ce2-92ee-0a1b1ced09d9}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_JsonDocToSafeBP
@@ -40,7 +40,7 @@ VAR
     (*FFO*)
     FFO    :    FB_FastFault :=(
         i_Desc := 'Fault occurs when there is an error loading safe beam parameters from json file',
-        i_TypeCode := 16#FF13);
+        i_TypeCode := 16#FF13, i_xVetoable := TRUE); // Veto device may mask this fault (explicit opt-in)
     sbuffReadSmall: INT;
 END_VAR
 ]]></Declaration>

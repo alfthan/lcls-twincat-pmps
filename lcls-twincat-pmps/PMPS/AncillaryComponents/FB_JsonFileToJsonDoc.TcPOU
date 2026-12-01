@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_JsonFileToJsonDoc" Id="{b6fe30de-ce9d-4faa-a7ae-6e28ef395974}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_JsonFileToJsonDoc
@@ -49,7 +49,7 @@ VAR
     (*FFO*)
     FFO    :    FB_FastFault :=(
         i_Desc := 'Fault occurs when there is an error reading json file',
-        i_TypeCode := 16#FF13);
+        i_TypeCode := 16#FF13, i_xVetoable := TRUE); // Veto device may mask this fault (explicit opt-in)
 END_VAR
 ]]></Declaration>
     <Implementation>

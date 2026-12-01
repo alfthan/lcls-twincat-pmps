@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <DUT Name="ST_FFInfo" Id="{08ec9521-6652-4b3e-81e8-b83ee8052a30}">
     <Declaration><![CDATA[
@@ -40,7 +40,9 @@ STRUCT
 
 
     AutoReset   :   BOOL; // Automatically clear fast fault (latching vs non-latching)
-    Vetoable  : BOOL := TRUE; // Can this fast fault be masked by the veto device input?
+    // Safety-relevant permit. Defaults to FALSE so the veto device input cannot mask this
+    // fast fault until masking is explicitly enabled for it (FB_FastFault.i_xVetoable).
+    Vetoable  : BOOL := FALSE; // Can this fast fault be masked by the veto device input?
 
       {attribute 'pytmc' := '
         pv: InfoString

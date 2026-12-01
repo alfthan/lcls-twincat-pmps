@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_BeamClassFromEPICS" Id="{eac1bc42-ed53-4ffd-9869-9f30b0ecc277}" SpecialFunc="None">
     <Declaration><![CDATA[FUNCTION_BLOCK FB_BeamClassFromEPICS
@@ -39,7 +39,7 @@ VAR
         i_DevName := 'Arbiter',
         i_Desc := 'Issue with beam class readback from Accelerator. Gateway or EPICS connection. Must be fixed.',
         i_TypeCode := 16#213,
-        i_xAutoReset:=True);
+        i_xAutoReset:=True, i_xVetoable := TRUE); // Veto device may mask this fault (explicit opt-in)
 END_VAR
 VAR CONSTANT
     cFailSafeBC : USINT := 16;
