@@ -1,20 +1,51 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="F_eVExcludeRange" Id="{920777a9-efc7-465f-bdbf-e4c00c8fc260}" SpecialFunc="None">
-    <Declaration><![CDATA[FUNCTION F_eVExcludeRange : DWORD
-(*
-    Given an lower and upper end of an exclusion range, return the corresponding eV bitmask.
+    <Declaration><![CDATA[(*
+    F_eVExcludeRange - turn an unsafe photon-energy band into an eV permitted-range bitmask.
 
-    eVs between fLower and fUpper will be considered unsafe, and eVs outside of this range will be
-    considered safe, with the exception of the endpoints and values near the endpoints if they land
-    far from an eV boundary.
+    PURPOSE
+        Given an lower and upper end of an exclusion range, return the corresponding eV bitmask.
 
-    Call this in your init cycle to set up your eV bitmasks for more readable code
-    that is also more resiliant to eV range definition adjustments.
+        eVs between fLower and fUpper will be considered unsafe, and eVs outside of this range will be
+        considered safe, with the exception of the endpoints and values near the endpoints if they land
+        far from an eV boundary.
+
+    USAGE
+        Call this in your init cycle to set up your eV bitmasks for more readable code
+        that is also more resiliant to eV range definition adjustments.
+
+        The result is a permitted-range bitmask in the sense of F_eVWithinSpec and
+        ST_BeamParams.neVRange: bit n set means the eV bin
+        (PMPS_GVL.g_areVBoundaries[n-1], PMPS_GVL.g_areVBoundaries[n]] is allowed, and the bins
+        between fLower and fUpper are left clear. Both arguments are photon energies in eV, not
+        indices into PMPS_GVL.g_areVBoundaries. This library has no caller of its own: user
+        projects call it while building their permitted-range constants.
+
+    OBJECTIVES
+        - Let a caller state its intent as "this band of photon energies is unsafe" and get back the
+          DWORD the PMPS eV checks consume, instead of hand-building bit patterns that drift away
+          from the boundary constants.
+        - Fail safe at the band edges: a bin that only partly overlaps [fLower, fUpper] falls in
+          neither half of the result, so it stays not-permitted rather than being silently allowed.
+        - Stay a pure function of its arguments and the configured boundaries, with no side effects,
+          so it is safe to call from an init cycle or from a test.
+
+    HISTORY
+        2021-04-26 / Zachary Lentz
+            Function created with the other eV bitmask helpers
+            (commit 457d9d3, "ENH: add eV bitmask calculation helper functions").
+        2024-01-29 / ghalym
+            Reformatting only, no logic change (commit 1335761, "STY: reformatted with pre-commit").
+        2026-12-01 / Scirix Agent
+            Moved the header to the top of the declaration, split it into PURPOSE / USAGE /
+            OBJECTIVES / HISTORY and documented both inputs (meaning and unit); no logic changed
+            (audit finding #266, convention conv_321640e095c0).
 *)
+FUNCTION F_eVExcludeRange : DWORD
 VAR_INPUT
-    fLower: REAL;
-    fUpper: REAL;
+    fLower: REAL; // Lower eV bound (unit: eV, not a boundary index) of the unsafe exclusion band
+    fUpper: REAL; // Upper eV bound (unit: eV, not a boundary index) of the band; pass fUpper >= fLower
 END_VAR]]></Declaration>
     <Implementation>
       <ST><![CDATA[
