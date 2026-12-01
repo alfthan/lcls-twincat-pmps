@@ -7,8 +7,8 @@ STRUCT
         pv: Key
         io: i
      '}
-    key : DWORD := 0;
-    value : PVOID := 0;
+    key : DWORD := 0; // Lookup key of this entry (the record's DWORD identifier, e.g. the beam parameter request ID; no units), matched by A_Lookup, A_Add and A_Remove
+    value : PVOID := 0; // Pointer to the record in the owner's data pool array (0 = entry unused); the table only borrows the memory and never owns it
 END_STRUCT
 END_TYPE
 ]]></Declaration>
