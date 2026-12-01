@@ -1,12 +1,39 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_SolidAttenuator" Id="{cd5d4e65-a9f8-4b0e-8a86-0aae33fd9f06}" SpecialFunc="None">
-    <Declaration><![CDATA[FUNCTION_BLOCK FB_SolidAttenuator
+    <Declaration><![CDATA[(* FB_SolidAttenuator
+   Purpose    : Model of a binary solid attenuator. Converts a requested
+                attenuation into the blade states that come closest to it,
+                assuming the blades are ordered thickest to thinnest.
+   Usage      : Call once per cycle with i_rRequestedAttenuation and with
+                i_xInterlockPermit wired to a single-purpose F_<Device>_ILK
+                function that returns TRUE when the device interlocks are
+                satisfied. The blade states are only changed while that permit
+                is asserted.
+   Objectives :
+   - Keep site-specific interlock conditions out of this reusable block: it only
+     consumes an external permit and never evaluates interlocks itself.
+   - Never change a blade state while the permit is not asserted, so a caller
+     can inhibit blade motion whenever its interlocks are unsatisfied.
+   - Hold the last commanded blade configuration while inhibited, so the
+     attenuator keeps its attenuation instead of moving to an arbitrary one.
+   - Publish the inhibition on q_xInterlockNotPermitted, so the caller can see
+     that a request is being held.
+   History    :
+   2026-12-01 - Added the external interlock permit i_xInterlockPermit and gated
+                the axNewBladeStates updates on it (audit finding #1407).
+*)
+FUNCTION_BLOCK FB_SolidAttenuator
 VAR_INPUT
-    i_rRequestedAttenuation    :    REAL;
+    i_rRequestedAttenuation    :    REAL; // Attenuation requested for this cycle
+    // External interlock permit, defaults to FALSE. Wire to the single-purpose
+    // F_<Device>_ILK function; blade states only change while this is TRUE
+    i_xInterlockPermit    :    BOOL := FALSE;
 END_VAR
 VAR_OUTPUT
     q_xFault    :    BOOL;
+    // TRUE while blade-state changes are held because the permit is not asserted
+    q_xInterlockNotPermitted    :    BOOL;
     q_rCurrentAttenuation    :    REAL;
 END_VAR
 VAR_IN_OUT
@@ -26,21 +53,27 @@ END_VAR
 ]]></Declaration>
     <Implementation>
       <ST><![CDATA[
+// Blade-state changes are gated on the external interlock permit. The permit is wired by the
+// caller to a single-purpose F_<Device>_ILK function, so this block carries no site-specific
+// interlock conditions of its own. While the permit is not asserted the last commanded blade
+// states are held and no blade is moved; q_xInterlockNotPermitted reports that a request is
+// being held instead so the caller can see the inhibition.
+q_xInterlockNotPermitted := NOT i_xInterlockPermit;
 
-//
-
-//Assuming the blades are ordered thickest to thinnest
-REPEAT
-    rTryAttenuation := rCurrentAccumulatedAttenuation + stAttenuator.axBlades[nTryIndex].rThickness;
-    IF rRequestedAttenuation >= rTryAttenuation THEN
-        rCurrentAccumulatedAttenuation := rTryAttenuation;
-        axNewBladeStates[nTryIndex] := TRUE;
-    ELSE
-        axNewBladeStates[nTryIndex] := FALSE;
-    END_IF
-UNTIL
-    nTryIndex >= nArrayLength
-END_REPEAT
+IF i_xInterlockPermit THEN
+    //Assuming the blades are ordered thickest to thinnest
+    REPEAT
+        rTryAttenuation := rCurrentAccumulatedAttenuation + stAttenuator.axBlades[nTryIndex].rThickness;
+        IF rRequestedAttenuation >= rTryAttenuation THEN
+            rCurrentAccumulatedAttenuation := rTryAttenuation;
+            axNewBladeStates[nTryIndex] := TRUE;
+        ELSE
+            axNewBladeStates[nTryIndex] := FALSE;
+        END_IF
+    UNTIL
+        nTryIndex >= nArrayLength
+    END_REPEAT
+END_IF
 
 ]]></ST>
     </Implementation>
