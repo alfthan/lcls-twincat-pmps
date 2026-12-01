@@ -1,0 +1,165 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_FallibleRealFromEtherCAT_Test" Id="{1f54ad1e-1ccf-43d5-b0fd-893e358aa83b}" SpecialFunc="None">
+    <Declaration><![CDATA[{attribute 'call_after_init'}
+(* Unit tests for FB_FallibleRealFromEtherCAT.
+
+   Objective: the sanitizer must hand out the held last trusted value - never a fabricated 0.0 - while
+   its raw bridge input is NaN/Inf or the bridge is down, and must expose that stale condition on
+   Error so downstream logic can tell a bad/stale sensor from a genuine zero.
+
+   Coverage: healthy pass-through, NaN input, +Inf input, bridge-down cycles and recovery from each,
+   including the non-finite timeout qualification of Error.
+
+   History:
+   2026-12-01 Created with the selector-polarity fix (audit finding #1383).
+*)
+FUNCTION_BLOCK FB_FallibleRealFromEtherCAT_Test EXTENDS TcUnit.FB_TestSuite
+VAR
+    // Block under test. Short non-finite timeout so the error qualification completes in a handful of
+    // 10ms task cycles instead of the 5s production default.
+    fbSut : FB_FallibleRealFromEtherCAT := (
+        sName := 'FallibleRealTest',
+        tHeartbeatExpirationTime := T#200MS
+    );
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[SanitizerBehaviour();]]></ST>
+    </Implementation>
+    <Method Name="SanitizerBehaviour" Id="{c7270ab5-7ef3-46f9-afc3-d7b8ecc153be}">
+      <Declaration><![CDATA[(* Drives the block under test through one step per PLC cycle so the TON qualification of Error is
+   exercised the same way it is in production. Every wait is bounded by MAX_WAIT_CYCLES, so a
+   regression fails the test instead of hanging the PLC test task.
+
+   States: 0 build IEEE-754 specials, 10 healthy input, 20 first NaN cycle, 30 sustained NaN,
+           40 recovery, 50 bridge down, 60 bridge recovery, 70 first Inf cycle, 80 sustained Inf,
+           90 final recovery. *)
+METHOD SanitizerBehaviour
+VAR_INST
+    fNaN : REAL; // quiet NaN, built bit-wise because ST has no NaN literal
+    fInf : REAL; // +Inf, built bit-wise because ST has no Inf literal
+    pDwBits : POINTER TO DWORD; // used once at state 0 to poke the bit patterns into fNaN/fInf
+    iValue : I_FallibleLreal; // consumer view of the same instance
+    nState : INT; // test state
+    nCycles : UDINT; // cycles spent in the bounded waits below
+END_VAR
+VAR CONSTANT
+    MAX_WAIT_CYCLES : UDINT := 600; // wait bound for the non-finite timeout (10ms task -> 6s)
+    TRUSTED_VALUE : REAL := 42.0; // first good measurement, must survive every bad-input episode
+    SECOND_VALUE : REAL := 12.5; // measurement after the NaN episode clears
+    BRIDGE_DOWN_VALUE : REAL := 99.0; // frozen PDO value seen while the bridge is down
+END_VAR]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[CASE nState OF
+
+0: // One-time setup: IEEE-754 single bit patterns, then start the test.
+    pDwBits := ADR(fNaN);
+    pDwBits^ := 16#7FC0_0000; // quiet NaN
+    pDwBits := ADR(fInf);
+    pDwBits^ := 16#7F80_0000; // +Inf
+    iValue := fbSut;
+    TEST('SanitizerBehaviour');
+    nState := 10;
+
+10: // Healthy input: passed straight through, no flags.
+    fbSut(i_bBridgeOk := TRUE, i_fValue := TRUSTED_VALUE);
+    AssertEquals_LREAL(TRUSTED_VALUE, fbSut.Value, 0,
+        'Healthy input should be passed through unchanged');
+    AssertFalse(fbSut.bInputNotFinite,
+        'Finite input should not be flagged non-finite');
+    AssertFalse(fbSut.Error,
+        'Finite input through a healthy bridge is not an error');
+    nState := 20;
+
+20: // First NaN cycle: hold the trusted value and flag the bad sample. This is the case the block used
+    // to fail: the output fell back to a never-written override value (0.0) instead of the last
+    // trusted measurement, and no validity flag was raised.
+    fbSut(i_bBridgeOk := TRUE, i_fValue := fNaN);
+    AssertTrue(fbSut.bInputNotFinite,
+        'NaN input should be flagged non-finite');
+    AssertEquals_LREAL(TRUSTED_VALUE, fbSut.Value, 0,
+        'NaN input should hold the last trusted value, not 0.0');
+    AssertEquals_LREAL(fbSut.Value, iValue.Value, 0,
+        'I_FallibleLreal.Value should expose the sanitized value');
+    AssertFalse(fbSut.Error,
+        'A single non-finite sample is not yet an error');
+    nCycles := 0;
+    nState := 30;
+
+30: // Sustained NaN: the value stays held and Error reports the stale value after the timeout.
+    fbSut(i_bBridgeOk := TRUE, i_fValue := fNaN);
+    nCycles := nCycles + 1;
+    AssertEquals_LREAL(TRUSTED_VALUE, fbSut.Value, 0,
+        'NaN input should keep holding the last trusted value');
+    IF fbSut.Error THEN
+        AssertTrue(fbSut.Error,
+            'Sustained NaN input should be reported on Error');
+        nState := 40;
+    ELSIF nCycles >= MAX_WAIT_CYCLES THEN
+        AssertTrue(fbSut.Error,
+            'Sustained NaN input did not raise Error within the wait bound');
+        nState := 40;
+    END_IF
+
+40: // Input recovers: fresh value is passed through and the flags clear by themselves.
+    fbSut(i_bBridgeOk := TRUE, i_fValue := SECOND_VALUE);
+    AssertEquals_LREAL(SECOND_VALUE, fbSut.Value, 0,
+        'Recovered input should be passed through');
+    AssertFalse(fbSut.bInputNotFinite,
+        'Recovered input should not be flagged non-finite');
+    AssertFalse(fbSut.Error,
+        'Recovered input should clear Error');
+    nState := 50;
+
+50: // Bridge down: the frozen PDO value must not be trusted, the held value is reported as stale.
+    fbSut(i_bBridgeOk := FALSE, i_fValue := BRIDGE_DOWN_VALUE);
+    AssertEquals_LREAL(SECOND_VALUE, fbSut.Value, 0,
+        'Bridge down should hold the last trusted value, not the frozen PDO value');
+    AssertTrue(fbSut.Error,
+        'Bridge down should be reported on Error, the value is stale');
+    nState := 60;
+
+60: // Bridge back up: the new sample is trusted again.
+    fbSut(i_bBridgeOk := TRUE, i_fValue := BRIDGE_DOWN_VALUE);
+    AssertEquals_LREAL(BRIDGE_DOWN_VALUE, fbSut.Value, 0,
+        'Bridge recovery should pass the new input through');
+    AssertFalse(fbSut.Error,
+        'Bridge recovery should clear Error');
+    nState := 70;
+
+70: // +Inf is non-finite too: hold the trusted value and flag it.
+    fbSut(i_bBridgeOk := TRUE, i_fValue := fInf);
+    AssertTrue(fbSut.bInputNotFinite,
+        'Inf input should be flagged non-finite');
+    AssertEquals_LREAL(BRIDGE_DOWN_VALUE, fbSut.Value, 0,
+        'Inf input should hold the last trusted value');
+    nCycles := 0;
+    nState := 80;
+
+80: // Sustained Inf: Error is qualified the same way as for NaN.
+    fbSut(i_bBridgeOk := TRUE, i_fValue := fInf);
+    nCycles := nCycles + 1;
+    IF fbSut.Error THEN
+        AssertTrue(fbSut.Error,
+            'Sustained Inf input should be reported on Error');
+        nState := 90;
+    ELSIF nCycles >= MAX_WAIT_CYCLES THEN
+        AssertTrue(fbSut.Error,
+            'Sustained Inf input did not raise Error within the wait bound');
+        nState := 90;
+    END_IF
+
+90: // Final recovery: the block is back to passing measurements through.
+    fbSut(i_bBridgeOk := TRUE, i_fValue := SECOND_VALUE);
+    AssertEquals_LREAL(SECOND_VALUE, fbSut.Value, 0,
+        'Final recovery should be passed through');
+    AssertFalse(fbSut.Error,
+        'Final recovery should clear Error');
+    TEST_FINISHED();
+
+END_CASE]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

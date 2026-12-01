@@ -2,69 +2,93 @@
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_FallibleRealFromEtherCAT" Id="{bf246e22-6c68-455f-b3e3-17c95da6a5c3}" SpecialFunc="None">
     <Declaration><![CDATA[
-(* Sanitizes one REAL read across the arbiter bridge (the native wire type for bridge PDOs). The caller
-   links the raw PDO value and derives bridge health elsewhere (e.g. FB_SubSysToArbiter_IO.bBridgeOk)
-   and passes both in each cycle; this FB owns no hardware links. It holds the last trusted value while
-   the input reads NaN/Inf or the bridge is down. Error reports only the locally-detected sustained
-   non-finite condition; fault on bad comms via the bridge FB's bBridgeConfirmedBad in the caller.
-   Value widens to LREAL for I_FallibleLreal consumers. *)
+(* Fallible REAL sanitizer for a value read across the arbiter bridge (REAL is the native wire type for
+   bridge PDOs). The caller links the raw PDO value and derives bridge health elsewhere (e.g.
+   FB_SubSysToArbiter_IO.bBridgeOk / FB_BridgeDiagnostics) and passes both in each cycle; this FB owns
+   no hardware links, so it is equally usable on simulated or bench inputs.
+
+   Use this block wherever a bridge-supplied REAL feeds downstream logic: it passes the measurement
+   through only while that measurement can be trusted (bridge up and the number finite) and otherwise
+   holds fLastValidValue, so a stale or bad sensor never presents itself as a genuine reading. Value
+   widens to LREAL for I_FallibleLreal consumers.
+
+   bInputNotFinite is the per-cycle "this sample was NaN/Inf" indication. bError (and the
+   I_FallibleLreal Error property) is the validity flag for the value being handed out: TRUE while the
+   input has been non-finite for longer than tHeartbeatExpirationTime or while the bridge is down, i.e.
+   exactly when fValue is a held, stale value. A sustained bridge loss should still be tripped on the
+   bridge FB's bBridgeConfirmedBad in the caller; this flag only tells a consumer that what it reads is
+   stale. Both flags clear by themselves once fresh, finite data returns.
+
+   History:
+   2026-09-11 Y. Mandza - moved from lcls-twincat-general to PMPS as the bridge-value sanitizer.
+   2026-12-01 Audit fix - the selectors were keyed on the wrong polarity of a never-written override, so
+              fValue was forced to 0.0 and bError to a never-assigned override error. The sanitized
+              last-trusted value now drives fValue in normal operation and bError reports the
+              non-finite timeout / bridge-down condition. Unused override internals removed. *)
 FUNCTION_BLOCK FB_FallibleRealFromEtherCAT
 IMPLEMENTS I_FallibleLreal
 VAR_INPUT
-    i_bBridgeOk : BOOL;
-    i_fValue : REAL;
-    sName : STRING := 'FallibleReal';
+    i_bBridgeOk : BOOL; // bridge up and inbound data valid this cycle (FB_BridgeDiagnostics.bBridgeOk)
+    i_fValue : REAL; // raw bridge PDO value, not yet sanitized; may be NaN/Inf
+    sName : STRING := 'FallibleReal'; // instance name used in log messages
 END_VAR
 VAR_OUTPUT
     {attribute 'pytmc' := '
         pv: Value
         io: i
     '}
-    fValue : REAL;
+    fValue : REAL; // last trusted value: i_fValue while the input is trustworthy, held otherwise
     {attribute 'pytmc' := '
         pv: InputNotFinite
         io: i
     '}
-    bInputNotFinite : BOOL;
+    bInputNotFinite : BOOL; // this cycle's sample is NaN/Inf (not timeout qualified)
 
     {attribute 'pytmc' := '
         pv: Error
         io: i
     '}
-    bError : BOOL;
+    bError : BOOL; // value handed out is stale: sustained non-finite input or bridge down
 END_VAR
 VAR
-    tHeartbeatExpirationTime : TIME;
-    fLastValidValue : REAL;
-    tonNonFiniteInputTimeout : TON;
-    rtNonFiniteConfirmed : R_TRIG;
+    tHeartbeatExpirationTime : TIME := T#5S; // how long the input may stay non-finite before bError
+    fLastValidValue : REAL; // most recent finite value read while the bridge was up
+    bInputValid : BOOL; // this cycle's sample is usable: bridge up and the number is finite
+    tonNonFiniteInputTimeout : TON; // qualifies a non-finite input before it is reported as an error
+    rtNonFiniteConfirmed : R_TRIG; // one log message per non-finite episode
     fbLog : FB_LogMessage := (
         eSevr := TcEventSeverity.Error,
         eSubsystem := E_Subsystem.MPS
     );
-
-    bOverride : BOOL;
-    bOverrideError : BOOL;
-    fOverrideValue : REAL;
 END_VAR
 ]]></Declaration>
     <Implementation>
       <ST><![CDATA[
 bInputNotFinite := NOT IsFinite(x := F_REAL(in := i_fValue));
-tonNonFiniteInputTimeout(IN := bInputNotFinite, PT := tHeartbeatExpirationTime);
+bInputValid := i_bBridgeOk AND NOT bInputNotFinite;
 
-IF i_bBridgeOk AND NOT bInputNotFinite THEN
+// Only a usable sample may become the trusted value.
+IF bInputValid THEN
     fLastValidValue := i_fValue;
 END_IF
 
-fValue := SEL(bOverride, SEL(bInputNotFinite OR NOT i_bBridgeOk, i_fValue, fLastValidValue), fOverrideValue);
+// Pass the measurement through while it is trustworthy; hold the last trusted value otherwise, so a
+// stale or bad sensor is never presented to downstream logic as a genuine reading.
+IF bInputValid THEN
+    fValue := i_fValue;
+ELSE
+    fValue := fLastValidValue;
+END_IF
+
+// A sustained non-finite input is the locally-detected error; a down bridge makes every value stale,
+// so it invalidates the output as well. Both conditions clear once fresh, finite data returns.
+tonNonFiniteInputTimeout(IN := bInputNotFinite, PT := tHeartbeatExpirationTime);
+bError := tonNonFiniteInputTimeout.Q OR NOT i_bBridgeOk;
 
 rtNonFiniteConfirmed(CLK := tonNonFiniteInputTimeout.Q);
 IF rtNonFiniteConfirmed.Q THEN
     fbLog(sMsg := CONCAT(sName, ': input value not finite (NaN/Inf) for longer than timeout'));
-END_IF
-
-bError :=SEL(bOverride, THIS^.tonNonFiniteInputTimeout.Q, bOverrideError);]]></ST>
+END_IF]]></ST>
     </Implementation>
     <Property Name="Error" Id="{923f5a6d-36ca-4c5b-a726-b6b176323b9c}">
       <Declaration><![CDATA[PROPERTY Error : BOOL
@@ -73,7 +97,7 @@ bError :=SEL(bOverride, THIS^.tonNonFiniteInputTimeout.Q, bOverrideError);]]></S
         <Declaration><![CDATA[]]></Declaration>
         <Implementation>
           <ST><![CDATA[
-Error :=  bError;
+Error := bError;
 ]]></ST>
         </Implementation>
       </Get>

@@ -442,6 +442,9 @@
     <Compile Include="TestComponents\FB_FastFault_Test.TcPOU">
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="TestComponents\FB_FallibleRealFromEtherCAT_Test.TcPOU">
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="TestComponents\FB_PhotonEnergyWatcher_Test.TcPOU">
       <SubType>Code</SubType>
     </Compile>
