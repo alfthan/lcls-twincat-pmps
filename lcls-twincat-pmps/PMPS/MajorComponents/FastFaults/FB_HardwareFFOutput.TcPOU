@@ -1,7 +1,66 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_HardwareFFOutput" Id="{4c5345fc-1911-455c-a3d8-14bade73dcd8}" SpecialFunc="None">
-    <Declaration><![CDATA[{attribute 'reflection'}
+    <Declaration><![CDATA[(* Hardware Fast Fault Output (FFO)
+2026-12-01 Scirix Agent
+
+Purpose
+    The PLC-wide hardware fast-fault output. Every FB_FastFault of the machine
+    registers with one FFO, and the FFO turns their permits into the single
+    hardware output q_xFastFaultOut that removes the beam permit. The block also
+    owns the reset and veto commands, the time-limited overrides and the
+    fast-fault diagnostics of the PLC.
+
+Usage
+    Declare one instance per FFO channel in the machine PLC's GVL together with
+    that channel's pytmc pv and the TcLinkTo that maps q_xFastFaultOut onto the
+    hardware output:
+
+        {attribute 'pytmc' := 'pv: PLC:LFE:MOTION:FFO:01'}
+        {attribute 'TcLinkTo' := '.q_xFastFaultOut:=TIIB[PMPS_FFO]^Channel 1^Output'}
+        fbFastFaultOutput1: FB_HardwareFFOutput := (bAutoReset := TRUE, i_sNetID := '...');
+
+    Hand the instance to each contributing fast fault through its io_fbFFHWO
+    VAR_IN_OUT - FB_FastFault registers itself there on its first cycle - and
+    call Execute() (or ExecuteNoLog() where logging is not wanted) once per
+    cycle, after the fast faults have been called.
+
+Objectives
+    - drive the hardware output off as soon as any registered fast fault stops
+      permitting, and hold it off until the fault is cleared or auto-resets
+    - permit beam again only when every registered fast fault permits; a fast
+      fault that fails to register also keeps beam off (xFastFaultRegFail)
+    - let i_xVeto mask the vetoable fast faults and let the per-slot overrides
+      (FB_FFOverride) expire on their own, without bypassing the interlocks
+    - report every fault, override activation, override release and clear
+      through the shared logger, one event per transition
+
+Interface
+    This is deliberately the one library block whose command and status data is
+    not carried in a single VAR_IN_OUT struct: it is not a device block but the
+    machine's I/O and EPICS surface, and the terminals are pinned there.
+    - q_xFastFaultOut is a located hardware output (AT %Q*) that every machine
+      project links with TcLinkTo. A located variable cannot be reached through
+      a VAR_IN_OUT reference, so this terminal has to stay a terminal.
+    - The other terminals are individual pytmc PVs published beneath the
+      channel's pv (ClearFault, EnableVeto, FaultHWO, OK, FF,
+      RegistrationFailure). Moving them into a struct member would re-parent the
+      PV names of every deployed FFO.
+    - Callers do not wire these terminals: they are handed the whole instance
+      through one VAR_IN_OUT (io_fbFFHWO) and use its methods. The per-slot
+      command/status struct they exchange is ST_FF.
+    Do not bundle the terminals into an interface struct unless the EPICS
+    interface of the FFO is re-versioned and every machine project is migrated
+    with it.
+
+History
+    2026-12-01 Scirix Agent: added this header and the declaration comments; no
+    behaviour change. Recorded why the block keeps individual terminals rather
+    than one VAR_IN_OUT interface struct (audit finding: device block with an
+    empty VAR_IN_OUT and its command/status data spread over individual
+    terminals).
+*)
+{attribute 'reflection'}
 {attribute 'no_check'}
 FUNCTION_BLOCK FB_HardwareFFOutput
 VAR CONSTANT
@@ -13,12 +72,12 @@ VAR_INPUT
         io: o
         field: DESC Might be overidden by PLC writes
      '}
-    i_xReset    :    BOOL;
+    i_xReset    :    BOOL; // ClearFault command from EPICS: clears the latched fast faults of this FFO when it is OK
     {attribute 'pytmc' := '
         pv: EnableVeto
         io: o
      '}
-    i_xVeto    :    BOOL;
+    i_xVeto    :    BOOL; // EnableVeto command from EPICS: masks the vetoable fast faults, the output itself is not disturbed
     bAutoReset : BOOL := FALSE; // Set true for the FFO to automatically permit beam again after all fast faults are cleared
     i_sNetID : T_AmsNetID:=''; //Set to the Arbiter AmsNetID to be used for the synchronisation. An empty string means the system will sue local time
 END_VAR
@@ -28,11 +87,13 @@ VAR_OUTPUT
         io: i
         field: DESC Hardware Output Status
      '}
-    q_xFastFaultOut    AT %Q*    :    BOOL;
+    q_xFastFaultOut    AT %Q*    :    BOOL; // Hardware fast-fault output of this FFO channel; FALSE removes the beam permit
     q_xValidSyncTime : BOOL;// system time bValid output True when sync is successful
 END_VAR
 VAR_IN_OUT
-
+    (* Intentionally empty, see "Interface" in the block header: the command and status
+       surface of the FFO is its located output plus its individual EPICS terminals, and
+       the per-slot data exchanged with FB_FastFault lives in ST_FF. *)
 END_VAR
 VAR
     {attribute 'pytmc' := '
