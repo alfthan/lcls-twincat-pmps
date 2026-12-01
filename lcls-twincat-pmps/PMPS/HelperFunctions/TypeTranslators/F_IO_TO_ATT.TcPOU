@@ -1,0 +1,16 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="F_IO_TO_ATT" Id="{3894235d-c53a-42f8-8be8-70feba0a504b}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION F_IO_TO_ATT : ST_PMPS_Attenuator
+VAR_INPUT
+    stIO : ST_PMPS_Attenuator_IO;
+END_VAR
+VAR
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[F_IO_TO_ATT.nTran := stIO.nTran;
+F_IO_TO_ATT.xAttOK := stIO.xAttOK;]]></ST>
+    </Implementation>
+  </POU>
+</TcPlcObject>
