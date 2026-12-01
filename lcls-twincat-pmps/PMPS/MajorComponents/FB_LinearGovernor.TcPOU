@@ -9,6 +9,9 @@ Does your state match the device position and visa versa?
 Are the beam parameters safe for the device state?
 Did you properly assert the transition and final beam parameters?
 
+2026-12-01: fail safe when a state-table lookup fails instead of evaluating the
+            unresolved (zeroed/stale) state, and guard every later use of it
+            with xValid/xStateLookupError (audit finding #1384, task #799).
 *)
 FUNCTION_BLOCK FB_LinearGovernor
 VAR_INPUT
@@ -71,6 +74,8 @@ VAR
     xInitFault: BOOL;
     // Indicates the state could not be found in the state table. There may be something wrong in the device state machine implementation or state table instantiation.
     xStateLookupError: BOOL;
+    // TRUE only when every device state the MPS checks below depend on was resolved from the state table
+    xGovernedStateValid: BOOL;
     // A transition needs to be requested at least once before we start latching any state.
     xTransitionHasBeenRequested: BOOL := FALSE;
     ffBeamParamsOK : FB_FastFault;
@@ -95,12 +100,29 @@ no PMPS faults. *)
             stInitDeviceState := F_DeviceState_To_DeviceStateExt(stDevice.StateTable.getValue, TRUE);
             xInitFault := FALSE;
         ELSE
-            xInitFault := TRUE;
+            //The safe state is missing from the state table. Do not evaluate the
+            //cleared lookup result: discard it and mark the state as unresolved.
+            MEMSET(ADR(stInitDeviceState), 0, SIZEOF(stInitDeviceState));
             stInitDeviceState.xValid := FALSE;
+            xInitFault := TRUE;
         END_IF
-        lrLatchedTargetPosition := stInitDeviceState.rPosition;
-        lrLatchedTargetTolerance := stInitDeviceState.rTolerance;
-        stLatchedBeamParams := stInitDeviceState.stReqBeamParam;
+
+        //Only parameters that were actually resolved from the state table may be latched.
+        IF stInitDeviceState.xValid THEN
+            lrLatchedTargetPosition := stInitDeviceState.rPosition;
+            lrLatchedTargetTolerance := stInitDeviceState.rTolerance;
+            stLatchedBeamParams := stInitDeviceState.stReqBeamParam;
+            stLatchedTargetState := stInitDeviceState;
+        ELSE
+            //Fail-safe fallback for an unresolved safe state: pin the permitted MPS
+            //window to the present actuator position with zero tolerance so the axis
+            //cannot move, and latch beam parameters that permit no beam at all.
+            //xInitFault (raised above) trips the fast fault line via q_xFault.
+            lrLatchedTargetPosition := lrPosition;
+            lrLatchedTargetTolerance := 0;
+            MEMSET(ADR(stLatchedBeamParams), 0, SIZEOF(stLatchedBeamParams));
+            MEMSET(ADR(stLatchedTargetState), 0, SIZEOF(stLatchedTargetState));
+        END_IF
     END_IF
 
 // The governor will permit transitions once it verifies the transition assertion is active
@@ -109,20 +131,34 @@ no PMPS faults. *)
     IF i_xTransitionRequested THEN
         xTransitionHasBeenRequested    := TRUE;
 
-        xTransitionOK := Arbiter.CheckRequest( stDevice.stTransitionState.nStateRef) AND F_SafeBPCompare(i_stCurrentBeamParams, stDevice.stTransitionState.stReqBeamParam);
-
         //Set the target state for evaluation in further logic
-        stdevice.StateTable.A_Lookup(key := stDevice.nTargetState);
+        //The target state must be resolved before the transition can be evaluated: an
+        //unresolved target has no position, tolerance or beam parameters to work with.
+        stDevice.StateTable.A_Lookup(key := stDevice.nTargetState);
         IF stDevice.StateTable.bOk THEN
             stTargetState := F_DeviceState_To_DeviceStateExt(stDevice.StateTable.getValue, TRUE);
             xStateLookupError := FALSE;
         ELSE
-            xStateLookupError := TRUE;
+            //Discard the cleared lookup result and any stale fields left over from a
+            //previous transition, so neither can be latched or extend the MPS window.
+            MEMSET(ADR(stTargetState), 0, SIZEOF(stTargetState));
             stTargetState.xValid := FALSE;
+            xStateLookupError := TRUE;
         END_IF
+
+        //A transition is only permitted when the target state was resolved.
+        xTransitionOK := stTargetState.xValid
+            AND Arbiter.CheckRequest( stDevice.stTransitionState.nStateRef)
+            AND F_SafeBPCompare(i_stCurrentBeamParams, stDevice.stTransitionState.stReqBeamParam);
     ELSE
         xTransitionOK := FALSE;
     END_IF
+
+//The MPS checks below may only trust a governed state that the state table resolved.
+//If the safe state or the last requested target state is unresolved, the governor has no
+//position, tolerance or beam parameters to judge against and must not report "safe".
+//Evaluated after both lookups so the current cycle's result is used.
+xGovernedStateValid := stInitDeviceState.xValid AND NOT xStateLookupError;
 
 (* Note about TransitionRequested
 
@@ -146,7 +182,9 @@ axis motion to the tolerance around the state position and the MPS fault monitor
 shall evaluate based on the newly latched target state.
 *)
 
-rtLatchNewState(CLK := stDevice.stAxis.Status.StandStill AND
+//The latch may only ever fire on a target state that the state-table lookup resolved.
+rtLatchNewState(CLK := stTargetState.xValid AND
+    stDevice.stAxis.Status.StandStill AND
     lrPosition <= stTargetState.rPosition + stTargetState.rTolerance AND
     lrPosition >= stTargetState.rPosition - stTargetState.rTolerance AND
     NOT i_xTransitionRequested AND xTransitionHasBeenRequested);
@@ -159,10 +197,13 @@ IF rtLatchNewState.Q THEN
 END_IF
 
 //Let other blocks know the governor won't interfer with transitions
-q_xTransitionPermitted := xTransitionOK;
+//An unresolved governed state never releases the restrictions.
+q_xTransitionPermitted := xTransitionOK AND xGovernedStateValid;
 
 //Adjust limit ranges based on active state and current target
-IF xTransitionOK THEN
+//Extending the range requires a resolved target state; an unresolved one keeps the
+//limits at the latched state so the actuator bounds fault trips instead of moving blind.
+IF xTransitionOK AND stTargetState.xValid THEN
     //Extend range to include target state
     lrMPSUpperLimit := MAX(lrMPSUpperLimit, stTargetState.rPosition + stTargetState.rTolerance);
     lrMPSLowerLimit := MIN(lrMPSLowerLimit, stTargetState.rPosition - stTargetState.rTolerance);
@@ -199,12 +240,14 @@ mcPower(
 
 //MPS Faults
 //Fault if the beam is unsafe for current state
-ffBeamParamsOK(i_xOK:=F_SafeBPCompare(i_stCurrentBeamParams, stLatchedBeamParams),
+//A device state that could not be resolved can never be shown to be safe for the beam.
+ffBeamParamsOK(i_xOK:=xGovernedStateValid AND F_SafeBPCompare(i_stCurrentBeamParams, stLatchedBeamParams),
                 i_xReset:=i_xResetMPSFault,
                 io_fbFFHWO := FastFaultOutput);
 
 //Fault if the position is outside of the permitted range
-ffActuatorBoundsOK(i_xOK := (lrPosition <= lrMPSUpperLimit AND lrPosition >= lrMPSLowerLimit),
+//The permitted window is only meaningful when the governed state was resolved.
+ffActuatorBoundsOK(i_xOK := xGovernedStateValid AND (lrPosition <= lrMPSUpperLimit AND lrPosition >= lrMPSLowerLimit),
                     i_xReset:=i_xResetMPSFault,
                 io_fbFFHWO := FastFaultOutput);
 
@@ -215,7 +258,8 @@ q_xFault := NOT ffBeamParamsOK.o_xFFLine OR
     NOT ffActuatorBoundsOK.o_xFFLine OR
     mcPower.Error    OR
     i_xMPSOverride    OR
-    xInitFault;
+    xInitFault    OR
+    xStateLookupError;
 
 //Any faults trip the fast fault line for this FB
 //FastFaultOutput.CheckIn(NOT q_xFault);
