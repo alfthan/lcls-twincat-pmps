@@ -1,0 +1,14 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <DUT Name="ST_BinarySolidAttenuator" Id="{c8e4a1d7-3f52-4a9b-8d61-7e0b6c2f5a18}">
+    <Declaration><![CDATA[TYPE ST_BinarySolidAttenuator :
+STRUCT
+    axBlades : ARRAY [0..PMPS_GVL.SOLID_ATT_MAX_BLADES - 1] OF ST_BinarySolidAttenuatorBlade; // Fitted blades, ordered thickest to thinnest
+    nBlades : INT; // Number of entries of axBlades that are fitted; the remaining entries are ignored and never commanded into the beam
+    rMinAttenuation : REAL; // Lowest attenuation the device can be commanded to; must be configured by the caller
+    rMaxAttenuation : REAL; // Highest attenuation the device can be commanded to; must not be below rMinAttenuation
+END_STRUCT
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>

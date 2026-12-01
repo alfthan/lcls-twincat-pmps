@@ -1,48 +1,192 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="FB_SolidAttenuator" Id="{cd5d4e65-a9f8-4b0e-8a86-0aae33fd9f06}" SpecialFunc="None">
-    <Declaration><![CDATA[FUNCTION_BLOCK FB_SolidAttenuator
+    <Declaration><![CDATA[(* FB_SolidAttenuator
+   Purpose    : Model of a binary solid attenuator. Converts a requested
+                attenuation into the blade states that come closest to it,
+                assuming the blades are ordered thickest to thinnest.
+   Usage      : Call once per cycle. i_rRequestedAttenuation is validated and
+                clamped against the limits configured in i_stAttenuator before
+                any blade state is computed, see M_PrepareRequest.
+   Objectives :
+   - Never compute blade states from an unvalidated request. A request outside
+     the configured limits is clamped into them, a request that is not a number
+     is replaced by the most attenuating configuration, and both raise the
+     latched q_xFault.
+   - Never command a blade that is not in the configured blade count, so a stale
+     state from a previous configuration cannot survive.
+   - Hold q_xFault until i_xReset is applied while the request is valid again, so
+     a clamped or rejected request cannot be forgotten.
+   History    :
+   2026-12-01 - Validate and clamp the requested attenuation against the
+                configured limits before selecting blades (audit finding
+                c548fd8a-c913-4c53-92fb-0f7c4705e0cf, task #796).
+*)
+FUNCTION_BLOCK FB_SolidAttenuator
 VAR_INPUT
-    i_rRequestedAttenuation    :    REAL;
+    i_rRequestedAttenuation : REAL; // Requested attenuation, in the attenuation unit of the blade configuration
+    i_stAttenuator : ST_BinarySolidAttenuator; // Blade configuration and configured attenuation limits of the device
+    i_xReset : BOOL; // Acknowledge, clears the latched q_xFault, only honoured while the request is valid again
 END_VAR
 VAR_OUTPUT
-    q_xFault    :    BOOL;
-    q_rCurrentAttenuation    :    REAL;
+    q_xFault : BOOL; // Latched TRUE after a request or a configuration that could not be used as given
+    q_rCurrentAttenuation : REAL; // Attenuation of the blade configuration commanded this cycle
+    q_axBladeStates : ARRAY [0..PMPS_GVL.SOLID_ATT_MAX_BLADES - 1] OF BOOL; // Blade states, TRUE = blade in the beam
 END_VAR
 VAR_IN_OUT
-    Arbiter    :    FB_Arbiter; //Higher level arbiter from which upstream attenuation can be requested
+    Arbiter : FB_Arbiter; // Higher level arbiter from which upstream attenuation can be requested
 END_VAR
 VAR
-    stAttenuator    :    ST_BinarySolidAttenuator;
-    nSearchStart: INT;
-    nArrayLength: INT;
-    axNewBladeStates    :    ARRAY [0..9]    OF    BOOL;
-    nTryIndex: INT;
-    rCurrentAccumulatedAttenuation: REAL;
-    rTryFilter: REAL;
-    rTryAttenuation: REAL;
-    rRequestedAttenuation: REAL;
+    rTargetAttenuation : REAL; // Validated and clamped request the blade search is allowed to reach
+    rAccumulatedAttenuation : REAL; // Attenuation of the blades selected so far
+    nBlade : INT; // Blade index under consideration
+    nBlades : INT; // Bounded copy of i_stAttenuator.nBlades, i.e. the blades that are fitted
+    xRequestRejected : BOOL; // TRUE while this cycle's request or configuration had to be corrected
 END_VAR
 ]]></Declaration>
     <Implementation>
-      <ST><![CDATA[
+      <ST><![CDATA[(* Validate the configuration and the request. rTargetAttenuation is only ever
+   written by M_PrepareRequest, so the blade search below cannot see the raw
+   request and an out-of-range request cannot command a blade configuration *)
+xRequestRejected := NOT This^.M_PrepareRequest();
 
-//
+(* Compute the blade configuration from the validated and clamped request *)
+This^.M_SelectBlades();
 
-//Assuming the blades are ordered thickest to thinnest
-REPEAT
-    rTryAttenuation := rCurrentAccumulatedAttenuation + stAttenuator.axBlades[nTryIndex].rThickness;
-    IF rRequestedAttenuation >= rTryAttenuation THEN
-        rCurrentAccumulatedAttenuation := rTryAttenuation;
-        axNewBladeStates[nTryIndex] := TRUE;
-    ELSE
-        axNewBladeStates[nTryIndex] := FALSE;
-    END_IF
-UNTIL
-    nTryIndex >= nArrayLength
-END_REPEAT
-
-]]></ST>
+(* Latch the fault. It clears only when an acknowledge arrives while the request
+   and the configuration are valid again, i.e. from a known-safe state *)
+IF xRequestRejected THEN
+    q_xFault := TRUE;
+ELSIF i_xReset THEN
+    q_xFault := FALSE;
+END_IF]]></ST>
     </Implementation>
+    <Method Name="M_PrepareRequest" Id="{3d9b6a24-58e1-4c07-9b3a-2f6c8d1e4a53}">
+      <Declaration><![CDATA[(* Validates the configured limits, the fitted blades and the requested
+   attenuation and stores the request that may be used for the blade search in
+   rTargetAttenuation.
+
+   Purpose : An out-of-range or non-numeric request must never select blades. A
+             request outside the configured limits is clamped into them, a
+             request that is not a number is replaced by the most attenuating
+             configuration (rMaxAttenuation), which is the conservative end for a
+             beamline attenuator.
+
+   Usage   : Called once per cycle from the body, before M_SelectBlades.
+
+   Return  : TRUE when the request and the configuration were used as given,
+             FALSE when either of them had to be corrected.
+
+   History : 2026-12-01 - Created (audit finding
+             c548fd8a-c913-4c53-92fb-0f7c4705e0cf, task #796).
+*)
+METHOD M_PrepareRequest : BOOL
+VAR
+    rMinAttenuation : REAL; // Configured low limit, repaired so that no inverted range is used
+    rMaxAttenuation : REAL; // Configured high limit, repaired so that no inverted range is used
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[M_PrepareRequest := TRUE;
+
+(* Configured limits of the device *)
+rMinAttenuation := i_stAttenuator.rMinAttenuation;
+rMaxAttenuation := i_stAttenuator.rMaxAttenuation;
+IF (rMaxAttenuation < rMinAttenuation) THEN
+    // Inverted limits: the request cannot be validated against them, so only the
+    // low limit is used and the configuration fault is latched
+    rMaxAttenuation := rMinAttenuation;
+    M_PrepareRequest := FALSE;
+END_IF
+
+// Fitted blades: the count has to address the blade array, a blade that is not
+// fitted is never commanded into the beam
+nBlades := i_stAttenuator.nBlades;
+IF (nBlades < 0) THEN
+    nBlades := 0;
+    M_PrepareRequest := FALSE;
+ELSIF (nBlades > PMPS_GVL.SOLID_ATT_MAX_BLADES) THEN
+    nBlades := PMPS_GVL.SOLID_ATT_MAX_BLADES;
+    M_PrepareRequest := FALSE;
+END_IF
+
+FOR nBlade := 0 TO nBlades - 1 DO
+    // A thickness that is negative or not a number would make the search
+    // meaningless; the search below cannot select such a blade, and the
+    // configuration fault is latched here (every comparison with NaN fails, so
+    // the negated comparison catches both cases)
+    IF NOT (i_stAttenuator.axBlades[nBlade].rThickness >= 0.0) THEN
+        M_PrepareRequest := FALSE;
+    END_IF
+END_FOR
+
+// Requested attenuation: clamp into the configured limits before it is used
+IF (i_rRequestedAttenuation < rMinAttenuation) THEN
+    // Below the configured low limit: clamped up, the device is never commanded
+    // below its minimum
+    rTargetAttenuation := rMinAttenuation;
+    M_PrepareRequest := FALSE;
+ELSIF (i_rRequestedAttenuation > rMaxAttenuation) THEN
+    // Above the configured high limit: clamped down to the usable span
+    rTargetAttenuation := rMaxAttenuation;
+    M_PrepareRequest := FALSE;
+ELSIF (i_rRequestedAttenuation >= rMinAttenuation) THEN
+    // Inside the limits and numeric: used exactly as requested. This is written
+    // as a positive comparison on purpose, a request that is not a number fails
+    // every comparison and falls through to the branch below
+    rTargetAttenuation := i_rRequestedAttenuation;
+ELSE
+    // Neither below, above nor inside the limits: the request is not a number.
+    // Command the most attenuating configuration, never an arbitrary one
+    rTargetAttenuation := rMaxAttenuation;
+    M_PrepareRequest := FALSE;
+END_IF]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_SelectBlades" Id="{b1f4c7d2-6a08-4e95-8c31-5d9e2b7a6f18}">
+      <Declaration><![CDATA[(* Computes the blade states that come closest to rTargetAttenuation without
+   exceeding it.
+
+   Purpose : The blades are ordered thickest to thinnest, so a single pass that
+             takes every blade that still fits inside the target gives the
+             closest configuration that is not more attenuated than requested.
+             Blades outside nBlades and blades with an unusable thickness are
+             always commanded out of the beam, so a stale state from a previous
+             configuration cannot survive.
+
+   Usage   : Called once per cycle from the body, after M_PrepareRequest.
+
+   History : 2026-12-01 - Created (audit finding
+             c548fd8a-c913-4c53-92fb-0f7c4705e0cf, task #796).
+*)
+METHOD M_SelectBlades
+VAR
+    rBladeThickness : REAL; // Thickness of the blade under consideration, 0 when the blade is not fitted
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[rAccumulatedAttenuation := 0.0;
+
+FOR nBlade := 0 TO PMPS_GVL.SOLID_ATT_MAX_BLADES - 1 DO
+    IF (nBlade < nBlades) THEN
+        rBladeThickness := i_stAttenuator.axBlades[nBlade].rThickness;
+    ELSE
+        rBladeThickness := 0.0;
+    END_IF
+
+    // A negative or NaN thickness fails this comparison, so such a blade stays
+    // out of the beam instead of corrupting the accumulated attenuation
+    IF (rBladeThickness > 0.0) AND ((rAccumulatedAttenuation + rBladeThickness) <= rTargetAttenuation) THEN
+        rAccumulatedAttenuation := rAccumulatedAttenuation + rBladeThickness;
+        q_axBladeStates[nBlade] := TRUE;
+    ELSE
+        q_axBladeStates[nBlade] := FALSE;
+    END_IF
+END_FOR
+
+// What the device actually attenuates with the blade states computed above
+q_rCurrentAttenuation := rAccumulatedAttenuation;]]></ST>
+      </Implementation>
+    </Method>
   </POU>
 </TcPlcObject>

@@ -1,0 +1,217 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_SolidAttenuator_Test" Id="{7a3c5e91-2d48-4b6f-a0c7-9e1f4b8d3a26}" SpecialFunc="None">
+    <Declaration><![CDATA[(* Unit test for FB_SolidAttenuator.
+
+   Purpose : Exercises the binary solid attenuator model without hardware. The
+             test covers the blade selection for an in-range request and the
+             validation and clamping of out-of-range and non-usable requests
+             that was added for audit finding c548fd8a, including the latched
+             fault and the unfitted-blade handling.
+
+   Usage   : Instantiate once in MAIN. The block under test is combinational, so
+             every test case sets its inputs, calls the block and asserts in the
+             same cycle; M_ClearFault is used to start a case from a cleared
+             fault.
+
+   History : 2026-12-01 - Created (audit finding
+             c548fd8a-c913-4c53-92fb-0f7c4705e0cf, task #796).
+*)
+FUNCTION_BLOCK FB_SolidAttenuator_Test EXTENDS TcUnit.FB_TestSuite
+VAR
+    fbAttenuator : FB_SolidAttenuator; // Block under test
+    fbArbiter : FB_Arbiter; // Arbiter reference that the block under test requires
+    stConfig : ST_BinarySolidAttenuator; // Blade configuration used by every test case
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[M_INIT();
+M_RequestInRange();
+M_RequestAboveMax();
+M_RequestBelowMin();
+M_FaultLatch();
+M_UnfittedBladeStaysOut();
+M_InvertedLimits();]]></ST>
+    </Implementation>
+    <Method Name="M_INIT" Id="{1c8e40b7-6f95-4a20-9d13-8b5c7e2a4f60}">
+      <Declaration><![CDATA[(* Configures the device under test: three fitted blades, thickest to
+   thinnest, and a configured attenuation span of 0..7 so that every blade
+   combination is reachable. *)
+METHOD M_INIT
+VAR
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[stConfig.axBlades[0].rThickness := 4.0;
+stConfig.axBlades[1].rThickness := 2.0;
+stConfig.axBlades[2].rThickness := 1.0;
+stConfig.nBlades := 3;
+stConfig.rMinAttenuation := 0.0;
+stConfig.rMaxAttenuation := 7.0;]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_ClearFault" Id="{4e2f9a63-8c17-4d05-b6e8-2a7f1c3d9b54}">
+      <Declaration><![CDATA[(* Clears a latched fault by presenting a valid request and applying the
+   acknowledge, so that a test case starts from a known state. *)
+METHOD M_ClearFault
+VAR
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[This^.fbAttenuator(i_rRequestedAttenuation := This^.stConfig.rMinAttenuation,
+                   i_stAttenuator := This^.stConfig,
+                   i_xReset := TRUE,
+                   Arbiter := This^.fbArbiter);
+This^.fbAttenuator(i_rRequestedAttenuation := This^.stConfig.rMinAttenuation,
+                   i_stAttenuator := This^.stConfig,
+                   i_xReset := FALSE,
+                   Arbiter := This^.fbArbiter);]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_RequestInRange" Id="{9b7d3c25-0e64-4f81-a2d9-6c3e5b1f8a07}">
+      <Declaration><![CDATA[(* An in-range request selects the blades that reach it without exceeding it,
+   and must not raise a fault. *)
+METHOD M_RequestInRange
+VAR
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('SolidAttenuator_RequestInRange');
+This^.M_ClearFault();
+This^.fbAttenuator(i_rRequestedAttenuation := 6.0,
+                   i_stAttenuator := This^.stConfig,
+                   i_xReset := FALSE,
+                   Arbiter := This^.fbArbiter);
+AssertTrue(This^.fbAttenuator.q_axBladeStates[0], 'Blade 0 (4.0) not in the beam for a request of 6.0');
+AssertTrue(This^.fbAttenuator.q_axBladeStates[1], 'Blade 1 (2.0) not in the beam for a request of 6.0');
+AssertFalse(This^.fbAttenuator.q_axBladeStates[2], 'Blade 2 (1.0) in the beam although 4.0 + 2.0 already reaches the request');
+AssertEquals_REAL(6.0, This^.fbAttenuator.q_rCurrentAttenuation, 1E-6, 'In-range request of 6.0 not applied as 4.0 + 2.0');
+AssertFalse(This^.fbAttenuator.q_xFault, 'Fault raised for an in-range request');
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_RequestAboveMax" Id="{d05c8b41-3a72-4e69-8f17-b4a2e6d0953c}">
+      <Declaration><![CDATA[(* A request above the configured maximum is clamped to it, drives every fitted
+   blade into the beam and raises the fault. *)
+METHOD M_RequestAboveMax
+VAR
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('SolidAttenuator_RequestAboveMax');
+This^.M_ClearFault();
+This^.fbAttenuator(i_rRequestedAttenuation := 100.0,
+                   i_stAttenuator := This^.stConfig,
+                   i_xReset := FALSE,
+                   Arbiter := This^.fbArbiter);
+AssertTrue(This^.fbAttenuator.q_xFault, 'Fault not raised for a request above the configured maximum');
+AssertEquals_REAL(7.0, This^.fbAttenuator.q_rCurrentAttenuation, 1E-6, 'Request above the configured maximum not clamped to it');
+AssertTrue(This^.fbAttenuator.q_axBladeStates[0], 'Blade 0 (4.0) not in the beam for the clamped maximum');
+AssertTrue(This^.fbAttenuator.q_axBladeStates[1], 'Blade 1 (2.0) not in the beam for the clamped maximum');
+AssertTrue(This^.fbAttenuator.q_axBladeStates[2], 'Blade 2 (1.0) not in the beam for the clamped maximum');
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_RequestBelowMin" Id="{6f14e8c0-5b39-42d7-91ae-0c8d5f2b7e63}">
+      <Declaration><![CDATA[(* A request below the configured minimum is clamped up to it, leaves every
+   blade out of the beam and raises the fault. *)
+METHOD M_RequestBelowMin
+VAR
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('SolidAttenuator_RequestBelowMin');
+This^.M_ClearFault();
+This^.fbAttenuator(i_rRequestedAttenuation := -5.0,
+                   i_stAttenuator := This^.stConfig,
+                   i_xReset := FALSE,
+                   Arbiter := This^.fbArbiter);
+AssertTrue(This^.fbAttenuator.q_xFault, 'Fault not raised for a request below the configured minimum');
+AssertEquals_REAL(0.0, This^.fbAttenuator.q_rCurrentAttenuation, 1E-6, 'Request below the configured minimum not clamped up to it');
+AssertFalse(This^.fbAttenuator.q_axBladeStates[0], 'Blade 0 (4.0) in the beam for the clamped minimum');
+AssertFalse(This^.fbAttenuator.q_axBladeStates[1], 'Blade 1 (2.0) in the beam for the clamped minimum');
+AssertFalse(This^.fbAttenuator.q_axBladeStates[2], 'Blade 2 (1.0) in the beam for the clamped minimum');
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_FaultLatch" Id="{a2d7593e-8b06-4c14-97f2-3e6a0d8b5c21}">
+      <Declaration><![CDATA[(* The fault raised by an out-of-range request stays latched when the request
+   returns to range, and clears only when it is acknowledged from a valid
+   request. *)
+METHOD M_FaultLatch
+VAR
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('SolidAttenuator_FaultLatch');
+This^.M_ClearFault();
+This^.fbAttenuator(i_rRequestedAttenuation := 100.0,
+                   i_stAttenuator := This^.stConfig,
+                   i_xReset := FALSE,
+                   Arbiter := This^.fbArbiter);
+AssertTrue(This^.fbAttenuator.q_xFault, 'Fault not latched for a request above the configured maximum');
+This^.fbAttenuator(i_rRequestedAttenuation := 6.0,
+                   i_stAttenuator := This^.stConfig,
+                   i_xReset := FALSE,
+                   Arbiter := This^.fbArbiter);
+AssertTrue(This^.fbAttenuator.q_xFault, 'Latched fault cleared by a valid request without an acknowledge');
+This^.fbAttenuator(i_rRequestedAttenuation := 6.0,
+                   i_stAttenuator := This^.stConfig,
+                   i_xReset := TRUE,
+                   Arbiter := This^.fbArbiter);
+AssertFalse(This^.fbAttenuator.q_xFault, 'Latched fault not cleared by an acknowledge with a valid request');
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_UnfittedBladeStaysOut" Id="{b83c1f60-47e2-4a95-86d1-5f927ac3be09}">
+      <Declaration><![CDATA[(* A blade that is no longer part of the configured blade count is commanded
+   out of the beam, even when it was in the beam for the previous request. *)
+METHOD M_UnfittedBladeStaysOut
+VAR
+    stReduced : ST_BinarySolidAttenuator; // Same configuration with only two blades fitted
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('SolidAttenuator_UnfittedBladeStaysOut');
+This^.M_ClearFault();
+This^.fbAttenuator(i_rRequestedAttenuation := 7.0,
+                   i_stAttenuator := This^.stConfig,
+                   i_xReset := FALSE,
+                   Arbiter := This^.fbArbiter);
+AssertTrue(This^.fbAttenuator.q_axBladeStates[2], 'Blade 2 not in the beam although the whole attenuator was requested');
+stReduced := This^.stConfig;
+stReduced.nBlades := 2;
+This^.fbAttenuator(i_rRequestedAttenuation := 7.0,
+                   i_stAttenuator := stReduced,
+                   i_xReset := FALSE,
+                   Arbiter := This^.fbArbiter);
+AssertFalse(This^.fbAttenuator.q_axBladeStates[2], 'Unfitted blade 2 commanded into the beam from a stale state');
+AssertEquals_REAL(6.0, This^.fbAttenuator.q_rCurrentAttenuation, 1E-6, 'Unfitted blade 2 still contributes to the attenuation');
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="M_InvertedLimits" Id="{3a06d5f2-91cb-4e78-b0a4-7c2e8f16d9b5}">
+      <Declaration><![CDATA[(* A configuration whose maximum is below its minimum cannot be validated
+   against, so it is reported as a fault and only the low limit is used. *)
+METHOD M_InvertedLimits
+VAR
+    stInverted : ST_BinarySolidAttenuator; // Configuration with an inverted limit range
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[TEST('SolidAttenuator_InvertedLimits');
+This^.M_ClearFault();
+stInverted := This^.stConfig;
+stInverted.rMinAttenuation := 5.0;
+stInverted.rMaxAttenuation := 2.0;
+This^.fbAttenuator(i_rRequestedAttenuation := 3.0,
+                   i_stAttenuator := stInverted,
+                   i_xReset := FALSE,
+                   Arbiter := This^.fbArbiter);
+AssertTrue(This^.fbAttenuator.q_xFault, 'Inverted configured limits not reported as a fault');
+AssertEquals_REAL(5.0, This^.fbAttenuator.q_rCurrentAttenuation, 1E-6, 'Inverted configured limits not repaired to the low limit');
+TEST_FINISHED();]]></ST>
+      </Implementation>
+    </Method>
+  </POU>
+</TcPlcObject>

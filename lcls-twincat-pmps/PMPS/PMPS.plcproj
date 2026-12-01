@@ -78,6 +78,12 @@
     <Compile Include="DUTs\InternalDUT\ST_BP_ArbInternal.TcDUT">
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="DUTs\InternalDUT\ST_BinarySolidAttenuator.TcDUT">
+      <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="DUTs\InternalDUT\ST_BinarySolidAttenuatorBlade.TcDUT">
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="DUTs\InternalDUT\ST_FF.TcDUT">
       <SubType>Code</SubType>
     </Compile>
@@ -450,7 +456,9 @@
     </Compile>
     <Compile Include="TestComponents\FB_SolidAttenuator.TcPOU">
       <SubType>Code</SubType>
-      <ExcludeFromBuild>true</ExcludeFromBuild>
+    </Compile>
+    <Compile Include="TestComponents\FB_SolidAttenuator_Test.TcPOU">
+      <SubType>Code</SubType>
     </Compile>
   </ItemGroup>
   <ItemGroup>

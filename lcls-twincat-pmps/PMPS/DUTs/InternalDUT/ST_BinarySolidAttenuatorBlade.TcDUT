@@ -1,0 +1,11 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <DUT Name="ST_BinarySolidAttenuatorBlade" Id="{5c2f0b14-8a37-4c6e-9f2d-1b7a3e5c9d40}">
+    <Declaration><![CDATA[TYPE ST_BinarySolidAttenuatorBlade :
+STRUCT
+    rThickness : REAL; // Attenuation this blade contributes while it is in the beam, in the attenuation unit of the device
+END_STRUCT
+END_TYPE
+]]></Declaration>
+  </DUT>
+</TcPlcObject>
