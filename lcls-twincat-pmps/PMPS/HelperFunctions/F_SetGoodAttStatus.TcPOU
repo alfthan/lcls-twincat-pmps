@@ -1,10 +1,35 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="F_SetGoodAttStatus" Id="{e6cd67bb-2bd9-4b3d-9199-950e5913b39f}" SpecialFunc="None">
-    <Declaration><![CDATA[//Use for testing purposes to set the attenuator status to a good state
+    <Declaration><![CDATA[(*
+    F_SetGoodAttStatus - returns an attenuator status word in the good state.
+
+    PURPOSE
+        Testing helper: turn a status word into the one an attenuator reports
+        when it has no errors and is not moving, so a test can build a healthy
+        ST_PMPS_Attenuator without hard-coding the status bits.
+
+    USAGE
+        stAtt.xAttOK := F_SetGoodAttStatus(0);
+        Bits 0, 3 and 4 are set; every other bit is left as passed in, so pass
+        a cleared word (0) to obtain the known-good word. With bit 2 (local
+        mode) clear this is the status word F_AttenuatorOK accepts for an
+        attenuator in PMPS mode.
+
+    OBJECTIVES
+        - Keep the bit layout of the attenuator status word in one place.
+        - Never mask a different fault bit the caller passed in.
+
+    HISTORY
+        2020-11-18 / Alex Wallace - added for the beam-parameter tests
+            (commit 16e0988).
+        2026-12-01 / Scirix Agent - assign the modified word to the result so
+            the function returns what this header promises (audit finding
+            #1062, task #863).
+*)
 FUNCTION F_SetGoodAttStatus : UINT
 VAR_INPUT
-    xStatus : UINT;
+    xStatus : UINT; // Attenuator status word to start from; bits 0, 3 and 4 are set on it
 END_VAR
 VAR
 END_VAR
@@ -12,7 +37,8 @@ END_VAR
     <Implementation>
       <ST><![CDATA[xStatus.0 := 1;
 xStatus.3 := 1;
-xStatus.4 := 1;]]></ST>
+xStatus.4 := 1;
+F_SetGoodAttStatus := xStatus; // Result must carry the modified status word]]></ST>
     </Implementation>
   </POU>
 </TcPlcObject>
