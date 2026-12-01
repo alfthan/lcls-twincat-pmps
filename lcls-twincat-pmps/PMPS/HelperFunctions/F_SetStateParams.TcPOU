@@ -1,18 +1,75 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <TcPlcObject Version="1.1.0.1">
   <POU Name="F_SetStateParams" Id="{f9611d23-4bb5-422d-9f11-2cc94e61fc9e}" SpecialFunc="None">
-    <Declaration><![CDATA[FUNCTION F_SetStateParams : BOOL;
+    <Declaration><![CDATA[(*
+    F_SetStateParams - add one PMPS device state to a linear device state table.
+
+    PURPOSE
+        Builds one ST_DeviceState entry from the parameters of a single linear
+        axis state and inserts it into the FB_LinearDeviceStateTable handed in
+        by reference. The entry is the record the PMPS governor looks up by
+        state number: it carries the position band the state occupies and the
+        beam parameters required while the device is in that state.
+
+    USAGE
+        Call once per state while the device state table is populated, from the
+        state-table init of a device program or from a unit test, and carry the
+        result into that routine's success flag:
+
+            bInitOK := bInitOK AND F_SetStateParams(
+                nStateRef    := 1,
+                rPosition    := 0.0,
+                rTolerance   := 0.5,
+                stBeamParams := F_SetBeamParams(nTran := 0.0),
+                Table        := stDevice.StateTable);
+
+        Table is an IN_OUT reference the entry is added to, so the table must
+        exist and its handle must already be initialised (Table.A_Reset) before
+        the first call. Each call adds one new key; it does not overwrite an
+        existing entry. Use the same state numbers here that the caller uses
+        for nSafeState, nTargetState and stTransitionState.nStateRef, otherwise
+        the governor's lookups miss.
+
+    OBJECTIVES
+        - One call per state: callers never assemble ST_DeviceState by hand or
+          call Table.A_Add themselves.
+        - Keep the position/tolerance pair of one state in one place, so the
+          band the governor latches and the MPS limits it derives from it
+          cannot drift apart.
+        - Report the insertion result to the caller instead of making it read
+          Table.bOk afterwards.
+
+    RETURNS
+        TRUE  - Table.bOk after A_Add: the state was stored, and a lookup with
+                this nStateRef finds it.
+        FALSE - A_Add did not store the state (table handle not initialised,
+                table full, or the key already present). The state is then
+                absent from the table, and the governor treats the lookup as a
+                state lookup error rather than as a valid state.
+
+    NOTE
+        sStateName is left at its default: this function keys states by number
+        only. Neither rPosition nor rTolerance is validated here - nothing
+        bounds them against the actuator travel range or against a
+        neighbouring state - so the caller owns that check.
+
+    HISTORY
+        2026-12-01 / Scirix Agent
+            Header and per-declaration comments added for audit finding #264
+            (task #779). No behaviour change.
+*)
+FUNCTION F_SetStateParams : BOOL;
 VAR_INPUT
-    nStateRef    :    UDINT;
-    rPosition    :    REAL;
-    rTolerance: REAL;
-    stBeamParams    :    ST_BeamParams;
+    nStateRef    :    UDINT;                    // State number: key of the entry, unique within Table
+    rPosition    :    REAL;                     // Centre of the state, in axis engineering units (mm on the linear stages)
+    rTolerance   :    REAL;                     // Half-band around rPosition, same units (mm): the state spans rPosition +/- rTolerance
+    stBeamParams :    ST_BeamParams;            // Beam parameters required while the device is in this state
 END_VAR
 VAR_IN_OUT
-    Table    :    FB_LinearDeviceStateTable;
+    Table        :    FB_LinearDeviceStateTable; // State table the entry is added to; must be initialised with A_Reset
 END_VAR
 VAR
-    stDeviceState    :    ST_DeviceState;
+    stDeviceState    :    ST_DeviceState;       // Scratch entry built here and handed to Table.A_Add
 
 END_VAR
 ]]></Declaration>
@@ -27,7 +84,7 @@ Table.A_Add(
     putValue := stDeviceState
 );
 
-F_SetStateParams := Table.bOk;]]></ST>
+F_SetStateParams := Table.bOk; // TRUE = state stored in Table, FALSE = A_Add failed]]></ST>
     </Implementation>
   </POU>
 </TcPlcObject>
